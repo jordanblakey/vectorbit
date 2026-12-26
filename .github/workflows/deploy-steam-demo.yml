@@ -1,0 +1,165 @@
+name: Deploy to Steam
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "TODO.md"
+  workflow_dispatch:
+    inputs:
+      set_live_branch:
+        description: "Steamworks branch to set live (defaults to 'public' for automated promotion)"
+        required: false
+        default: "public"
+
+concurrency:
+  group: deploy-steam-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.8"
+  GODOT_RELEASE: "4.8-stable"
+  GODOT_TEMPLATES_DIR: "4.8.stable"
+
+jobs:
+  build-and-upload-steam:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check SteamPipe configuration
+        id: check-cfg
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+        run: |
+          if [ -z "${STEAM_USERNAME}" ] || [ -z "${STEAM_CONFIG_VDF}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "STEAM_USERNAME or STEAM_CONFIG_VDF secret missing; build-only mode."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache Godot binary and export templates
+        id: cache-godot
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/bin/godot
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATES_DIR }}
+          key: godot-${{ env.GODOT_RELEASE }}-linux-x86_64
+
+      - name: Download Godot and export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.local/bin ~/.local/share/godot/export_templates/${GODOT_TEMPLATES_DIR}
+
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          mv /tmp/godot/Godot_v${GODOT_RELEASE}_linux.x86_64 ~/.local/bin/godot
+          chmod +x ~/.local/bin/godot
+
+          curl -fL "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz" -o /tmp/templates.zip
+          unzip -q /tmp/templates.zip -d /tmp/tpl
+          mv /tmp/tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_TEMPLATES_DIR}/
+
+          rm -rf /tmp/godot.zip /tmp/godot /tmp/templates.zip /tmp/tpl
+
+      - name: Stamp build version
+        run: |
+          mkdir -p scripts
+          cat > scripts/build_info.gd <<EOF
+          class_name BuildInfo
+          extends Object
+
+          const VERSION: String = "v0.1.${GITHUB_RUN_NUMBER}"
+          EOF
+
+      - name: Export Windows Desktop & Demo builds
+        run: |
+          mkdir -p builds/windows builds/windows-demo builds/steampipe
+          touch builds/.gdignore
+          ~/.local/bin/godot --headless --path . --import
+          ~/.local/bin/godot --headless --path . --quit
+          ~/.local/bin/godot --headless --export-release "Windows Desktop"
+          ~/.local/bin/godot --headless --export-release "Windows Demo"
+
+      - name: Upload Base & Demo builds via steamcmd
+        if: steps.check-cfg.outputs.ready == 'true'
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+          SET_LIVE: ${{ github.event.inputs.set_live_branch || 'public' }}
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lib32gcc-s1 curl ca-certificates
+
+          mkdir -p "$RUNNER_TEMP/steamcmd" "$HOME/.local/share/Steam/config" "$HOME/Steam/config"
+          curl -fL "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz" | tar -xz -C "$RUNNER_TEMP/steamcmd"
+
+          printf '%s' "${STEAM_CONFIG_VDF}" | tr -d '[:space:]' | base64 -d > "$HOME/.local/share/Steam/config/config.vdf"
+          cp "$HOME/.local/share/Steam/config/config.vdf" "$HOME/Steam/config/config.vdf"
+          mkdir -p "$RUNNER_TEMP/steamcmd/config"
+          cp "$HOME/.local/share/Steam/config/config.vdf" "$RUNNER_TEMP/steamcmd/config/config.vdf"
+
+          cat > "$RUNNER_TEMP/app_build_base.vdf" <<EOF
+          "AppBuild"
+          {
+            "AppID" "REPLACE_WITH_BASE_APP_ID"
+            "Desc" "Vectorscope (${GITHUB_SHA::7})"
+            "ContentRoot" "${GITHUB_WORKSPACE}/builds/windows"
+            "BuildOutput" "${GITHUB_WORKSPACE}/builds/steampipe"
+            "SetLive" "${SET_LIVE}"
+            "Preview" "0"
+            "Depots"
+            {
+              "REPLACE_WITH_BASE_WIN_DEPOT_ID"
+              {
+                "FileMapping"
+                {
+                  "LocalPath" "*"
+                  "DepotPath" "."
+                  "Recursive" "1"
+                }
+                "FileExclusion" "*.pdb"
+                "FileExclusion" "steam_appid.txt"
+              }
+            }
+          }
+          EOF
+
+          cat > "$RUNNER_TEMP/app_build_demo.vdf" <<EOF
+          "AppBuild"
+          {
+            "AppID" "REPLACE_WITH_DEMO_APP_ID"
+            "Desc" "Vectorscope Demo (${GITHUB_SHA::7})"
+            "ContentRoot" "${GITHUB_WORKSPACE}/builds/windows-demo"
+            "BuildOutput" "${GITHUB_WORKSPACE}/builds/steampipe"
+            "SetLive" "${SET_LIVE}"
+            "Preview" "0"
+            "Depots"
+            {
+              "REPLACE_WITH_DEMO_WIN_DEPOT_ID"
+              {
+                "FileMapping"
+                {
+                  "LocalPath" "*"
+                  "DepotPath" "."
+                  "Recursive" "1"
+                }
+                "FileExclusion" "*.pdb"
+                "FileExclusion" "steam_appid.txt"
+              }
+            }
+          }
+          EOF
+
+          "$RUNNER_TEMP/steamcmd/steamcmd.sh" \
+            +login "${STEAM_USERNAME}" \
+            +run_app_build "$RUNNER_TEMP/app_build_base.vdf" \
+            +run_app_build "$RUNNER_TEMP/app_build_demo.vdf" \
+            +quit

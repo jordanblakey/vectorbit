@@ -1,0 +1,17 @@
+"AppBuild"
+{
+	"AppID" "REPLACE_WITH_BASE_APP_ID"
+	"Desc" "Vectorscope base build"
+
+	"ContentRoot" "..\..\builds\windows"
+	"BuildOutput" "..\..\builds\steampipe"
+
+	// Optional: auto-publish to a Steamworks branch (e.g. "default" or "beta").
+	"SetLive" ""
+	"Preview" "0"
+
+	"Depots"
+	{
+		"REPLACE_WITH_BASE_WIN_DEPOT_ID" "depot_build_base_win.vdf"
+	}
+}
