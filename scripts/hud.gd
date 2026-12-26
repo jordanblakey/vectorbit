@@ -59,7 +59,7 @@ func _ready() -> void:
 		"KEYBOARD + MOUSE",
 		"  WASD: THRUST / STRAFE | E/Q: UP/DOWN | Z/C: ROLL",
 		"  ARROWS OR MOUSE: PITCH / YAW | SPACE: BOOST | SHIFT: BRAKE | V: JUMP",
-		"  P: PAUSE | M: MUTE | R: RESET COURSE | TAB: CYCLE PALETTE",
+		"  P: PAUSE | M: MUTE | N: NEXT TRACK | R: RESET | TAB: PALETTE",
 	])
 	top_left.add_child(_controls_label)
 

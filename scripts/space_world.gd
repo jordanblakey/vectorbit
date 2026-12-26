@@ -51,6 +51,12 @@ var _banner_duration: float = 2.8
 var _banner_queue: Array[Dictionary] = []
 var _bgm_player: AudioStreamPlayer
 var _bgm_muted: bool = false
+var _bgm_track_idx: int = 0
+const BGM_TRACKS := [
+	{"name": "ZERO-G", "path": "res://assets/music/vectorbit_zero_g.ogg"},
+	{"name": "HYPERSPACE RUN", "path": "res://assets/music/hyperspace_run.ogg"},
+	{"name": "CRT DRIFT", "path": "res://assets/music/crt_drift.ogg"},
+]
 
 func _show_vector_banner(text: String, duration: float = 2.8, clear_queue: bool = true) -> void:
 	if clear_queue:
@@ -117,6 +123,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_paused(not _is_paused)
 		elif pk == KEY_M:
 			_toggle_mute()
+		elif pk == KEY_N:
+			_next_track()
 		elif pk == KEY_ESCAPE and not (_ship and _ship.is_mouse_captured()):
 			_set_paused(not _is_paused)
 	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
@@ -144,18 +152,32 @@ func _set_paused(paused: bool) -> void:
 		_bgm_player.volume_db = -15.0 if paused else -8.0
 
 func _setup_bgm() -> void:
-	var stream: AudioStream = load("res://assets/music/vectorbit_zero_g.ogg")
+	_bgm_player = AudioStreamPlayer.new()
+	_bgm_player.name = "BGMPlayer"
+	_bgm_player.volume_db = -8.0
+	_bgm_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	_bgm_player.finished.connect(func() -> void: _next_track(false))
+	add_child(_bgm_player)
+	_play_track(_bgm_track_idx, false)
+
+func _play_track(idx: int, announce: bool = true) -> void:
+	if not _bgm_player or BGM_TRACKS.is_empty():
+		return
+	_bgm_track_idx = posmod(idx, BGM_TRACKS.size())
+	var entry: Dictionary = BGM_TRACKS[_bgm_track_idx]
+	var stream: AudioStream = load(entry["path"])
 	if not stream:
 		return
 	if stream is AudioStreamOggVorbis:
-		(stream as AudioStreamOggVorbis).loop = true
-	_bgm_player = AudioStreamPlayer.new()
-	_bgm_player.name = "BGMPlayer"
+		(stream as AudioStreamOggVorbis).loop = false
 	_bgm_player.stream = stream
-	_bgm_player.volume_db = -8.0
-	_bgm_player.process_mode = Node.PROCESS_MODE_ALWAYS
-	add_child(_bgm_player)
 	_bgm_player.play()
+	_bgm_player.stream_paused = _bgm_muted
+	if announce:
+		_show_vector_banner(String(entry["name"]), 2.8)
+
+func _next_track(announce: bool = true) -> void:
+	_play_track(_bgm_track_idx + 1, announce)
 
 func _toggle_mute() -> void:
 	_bgm_muted = not _bgm_muted

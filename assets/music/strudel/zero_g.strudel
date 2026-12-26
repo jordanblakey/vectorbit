@@ -1,0 +1,217 @@
+// // VECTORBIT — Zero-G Vectorscope Drift (118 BPM, D Dorian)
+// setcpm(118 / 4)
+
+// const chord = "<Dm9 Am9 Fmaj7 Em7>"
+
+// // 1. Oscilloscope arpeggio (crisp, echoing like a tracing beam)
+// const arp = note("<[d4 f4 a4 e5] [a3 c4 e4 b4] [f3 a3 c4 e4] [e3 g3 b3 d4]>")
+//   .fast(2)
+//   .s("triangle")
+//   .lpf(sine.range(700, 2600).slow(8))
+//   .lpq(3.5)
+//   .decay(0.14).sustain(0.02).release(0.12)
+//   
+// .delay(0.45)
+// .delaytime(0.375)
+// .delayfeedback(0.48)
+//   .room(0.55)
+//   .pan(sine.range(0.3, 0.7).slow(6))
+//   .gain(0.24)
+
+// // 2. Deep thruster bass pulse (gentle forward momentum)
+// const bass = note("<d2 a1 f1 e1>")
+//   .struct("x ~ x ~ x ~ x x")
+//   .s("sawtooth")
+//   .lpf(perlin.range(180, 420).slow(4))
+//   .lpq(2)
+//   .decay(0.22).sustain(0.12).release(0.08)
+//   .room(0.15)
+//   .gain(0.36)
+
+// // 3. Zero-G void pad (wide, floating fifths)
+// const pad = note("<[d3,a3,e4] [a2,e3,b3] [f2,c3,e3] [e2,b2,d3]>")
+//   .s("sine")
+//   .detune(rand.range(-6, 6))
+//   .lpf(620)
+// .attack(0.6)
+// .decay(0.4)
+// .sustain(0.8)
+// .release(1.4)
+//   .room(0.85).size(0.9)
+//   .gain(0.22)
+
+// // 4. Minimal cockpit clockwork (soft thump + high-hat telemetry ticks)
+// const kick = s("bd ~ ~ ~ bd ~ ~ ~")
+//   .lpf(140)
+//   .gain(0.42)
+
+// const ticks = s("~ hh ~ [hh hh] ~ hh ~ ~")
+//   .hpf(5500)
+//   .decay(0.04)
+//   .pan(sine.range(0.25, 0.75).slow(3))
+//   .gain(0.12)
+
+// const rim = s("~ ~ ~ rim ~ ~ ~ ~")
+//   
+    .delay(0.35)
+    .delaytime(0.25)
+    .delayfeedback(0.38)
+//   .room(0.4)
+//   .gain(0.10)
+
+// // Full mix (comment out kick/ticks for an ambient title-screen loop!)
+// stack(
+//   arp,
+//   bass,
+//   pad,
+//   kick,
+//   ticks,
+//   rim
+// )
+
+
+// VECTORBIT — Full Zero-G Track (118 BPM, D Dorian, 64-bar loop)
+setcpm(118 / 4)
+
+// --- Building Blocks ---
+
+// Pad: wide, warm floating fifths
+const pad = note("<[d3,a3,e4] [a2,e3,b3] [f2,c3,e3] [e2,b2,d3]>")
+    .s("sine")
+    .detune(rand.range(-6, 6))
+    .lpf(640)
+    .attack(0.6)
+    .decay(0.4)
+    .sustain(0.8)
+    .release(1.4)
+    .room(0.85).size(0.9)
+    .gain(0.22)
+
+// Shimmer pad (used in Drift Break & Peak)
+const shimmer = note("<[a4,e5] [b4,e5] [a4,c5] [g4,b4]>")
+    .s("triangle")
+    .lpf(sine.range(900, 2200).slow(8))
+    .attack(0.9).release(1.8)
+    .delay(0.55).delaytime(0.5).delayfeedback(0.55)
+    .room(0.9).size(0.92)
+    .gain(0.11)
+
+// Arps
+const arpSoft = note("<[d4 f4 a4 e5] [a3 c4 e4 b4] [f3 a3 c4 e4] [e3 g3 b3 d4]>")
+    .s("triangle")
+    .lpf(sine.range(600, 1400).slow(8))
+    .lpq(3)
+    .decay(0.16).sustain(0.02).release(0.14)
+    .delay(0.5).delaytime(0.375).delayfeedback(0.5)
+    .room(0.65)
+    .pan(sine.range(0.3, 0.7).slow(6))
+    .gain(0.19)
+
+const arpMain = note("<[d4 f4 a4 e5] [a3 c4 e4 b4] [f3 a3 c4 e4] [e3 g3 b3 d4]>")
+    .fast(2)
+    .s("triangle")
+    .lpf(sine.range(800, 2800).slow(8))
+    .lpq(3.8)
+    .decay(0.13).sustain(0.02).release(0.11)
+    .delay(0.45)
+    .delaytime(0.375)
+    .delayfeedback(0.46)
+    .room(0.5)
+    .pan(sine.range(0.25, 0.75).slow(5))
+    .gain(0.24)
+
+const arpPeak = note("<[d4 a4 e5 f5] [a3 e4 b4 c5] [f3 c4 e4 a4] [e3 b3 d4 g4]>")
+    .fast(2)
+    .s("square")
+    .lpf(sine.range(1100, 3800).slow(4))
+    .lpq(4.2)
+    .decay(0.09).sustain(0.02).release(0.08)
+    .delay(0.42).delaytime(0.375).delayfeedback(0.5)
+    .room(0.48)
+    .pan(sine.range(0.2, 0.8).slow(3))
+    .gain(0.16)
+
+// Bass
+const bassPulse = note("<d2 a1 f1 e1>")
+    .struct("x ~ x ~ x ~ x x")
+    .s("sawtooth")
+    .lpf(perlin.range(180, 420).slow(4))
+    .lpq(2)
+    .decay(0.22).sustain(0.12).release(0.08)
+    .room(0.15)
+    .gain(0.35)
+
+const bassDrive = note("<[d2 d2 d3 d2] [a1 a1 a2 a1] [f1 f1 f2 f1] [e1 e1 g1 e1]>")
+    .struct("x x ~ x x ~ x x")
+    .s("sawtooth")
+    .lpf(sine.range(240, 620).slow(8))
+    .lpq(3)
+    .decay(0.16).sustain(0.1).release(0.06)
+    .room(0.15)
+    .gain(0.34)
+
+// Lead melody (singing vectorscope line)
+const leadA = note("<[e5 ~ d5 c5 ~ ~ a4 ~] [b4 ~ ~ ~ c5 ~ d5 ~] [e5 ~ ~ g5 f5 ~ e5 ~] [d5 ~ ~ ~ ~ ~ ~ ~]>")
+    .s("sawtooth")
+    .lpf(sine.range(1200, 2600).slow(8))
+    .lpq(2.5)
+    .attack(0.04)
+    .decay(0.2)
+    .sustain(0.45)
+    .release(0.35)
+    .delay(0.48)
+    .delaytime(0.375)
+    .delayfeedback(0.52)
+    .room(0.65)
+    .gain(0.18)
+
+const leadPeak = note("<[a5 ~ g5 e5 ~ ~ d5 ~] [e5 ~ ~ ~ g5 ~ a5 ~] [c6 ~ ~ b5 a5 ~ g5 ~] [e5 ~ d5 b4 ~ ~ ~ ~]>")
+    .s("triangle")
+    .lpf(3600)
+    .attack(0.02)
+    .decay(0.18)
+    .sustain(0.5)
+    .release(0.32)
+    .delay(0.5).delaytime(0.375).delayfeedback(0.54)
+    .room(0.7)
+    .gain(0.22)
+
+// Percussion
+const kick = s("bd ~ ~ ~ bd ~ ~ ~")
+    .lpf(145)
+    .gain(0.42)
+const kickDrive = s("bd ~ ~ ~ bd ~ bd ~")
+    .lpf(155)
+    .gain(0.44)
+const ticks = s("~ hh ~ [hh hh] ~ hh ~ ~")
+    .hpf(5500).decay(0.04)
+    .pan(sine.range(0.25, 0.75).slow(3))
+    .gain(0.12)
+const ticksPeak = s("[~ hh] [~ hh] [hh hh] [~ hh]")
+    .hpf(6000).decay(0.035)
+    .pan(sine.range(0.2, 0.8).slow(2))
+    .gain(0.14)
+const rim = s("~ ~ ~ rim ~ ~ ~ ~")
+    .delay(0.35).delaytime(0.25).delayfeedback(0.4)
+    .room(0.4).gain(0.11)
+
+// --- Full 64-Bar Arrangement ---
+arrange(
+    // A. Intro — Zero-G Void (8 bars)
+    [8, stack(pad, arpSoft)],
+
+    // B. Ignition — Thrusters Online (8 bars)
+    [8, stack(pad, arpMain, bassPulse, kick, ticks)],
+
+    // C. Orbit — Main Flow (16 bars)
+    [16, stack(pad, arpMain, bassPulse, leadA, kick, ticks, rim)],
+
+    // D. Drift Break — Weightless Coast (8 bars)
+    [8, stack(pad, shimmer, arpSoft, leadA.lpf(1200))],
+
+    // E. Boost Peak — Full Speedrun (16 bars)
+    [16, stack(pad, shimmer, arpPeak, bassDrive, leadPeak, kickDrive, ticksPeak, rim)],
+
+    // F. Outro — Return to Void (8 bars)
+    [8, stack(pad, shimmer, arpSoft)]
+)
