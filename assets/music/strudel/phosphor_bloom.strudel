@@ -1,0 +1,61 @@
+// VECTORBIT — Phosphor Bloom (88 BPM, F Lydian, 48-bar loop)
+setcpm(88 / 4)
+
+const pad = note("<[f3,c4,g4,b4] [d3,a3,e4,a4] [c3,g3,d4,e4] [e3,b3,f#4,d5]>")
+    .s("sine")
+    .detune(rand.range(-6, 6))
+    .lpf(sine.range(460, 880).slow(14))
+    .attack(1.2)
+    .decay(0.6)
+    .sustain(0.86)
+    .release(2.2)
+    .room(0.93).size(0.96)
+    .gain(0.23)
+
+const bloom = note("<[a5 ~ g5 ~ f5 ~ e5 ~] [f5 ~ ~ a5 ~ b5 ~ ~] [c6 ~ b5 g5 ~ e5 ~ ~] [g5 ~ ~ ~ e5 ~ ~ ~]>")
+    .s("triangle")
+    .lpf(sine.range(1100, 2700).slow(10))
+    .attack(0.04)
+    .decay(0.38)
+    .sustain(0.06)
+    .release(0.65)
+    .delay(0.58).delaytime(0.5).delayfeedback(0.56)
+    .room(0.92).size(0.94)
+    .pan(sine.range(0.22, 0.78).slow(9))
+    .gain(0.16)
+
+const orbit = note("<[f4 c5 e5 b5] [d4 a4 c5 g5] [c4 g4 b4 f5] [e4 b4 d5 a5]>")
+    .s("sine")
+    .lpf(2000)
+    .decay(0.17).sustain(0.02).release(0.24)
+    .delay(0.54).delaytime(0.375).delayfeedback(0.54)
+    .room(0.82)
+    .pan(sine.range(0.28, 0.72).slow(6))
+    .gain(0.17)
+
+const bass = note("<f1 d2 c2 e1>")
+    .s("triangle")
+    .lpf(240)
+    .attack(0.28)
+    .decay(0.42)
+    .sustain(0.72)
+    .release(0.85)
+    .room(0.24)
+    .gain(0.35)
+
+const pulse = s("bd ~ ~ ~ ~ ~ ~ [~ bd]")
+    .lpf(105).gain(0.27)
+
+const dust = s("~ hh ~ ~ ~ hh ~ [hh ~]")
+    .hpf(6200).decay(0.045)
+    .pan(sine.range(0.2, 0.8).slow(5))
+    .room(0.52)
+    .gain(0.085)
+
+arrange(
+    [8, stack(pad, orbit)],
+    [8, stack(pad, bass, orbit, bloom)],
+    [16, stack(pad, bass, orbit, bloom, pulse, dust)],
+    [8, stack(pad, bloom.lpf(1350), dust)],
+    [8, stack(pad, orbit)]
+)

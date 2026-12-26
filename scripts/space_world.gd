@@ -25,7 +25,6 @@ extends Node3D
 @onready var _gpu_cam: Camera3D = $GpuViewport/GpuCamera
 @onready var _gpu_display: TextureRect = $GpuLayer/GpuDisplay
 @onready var _crt_overlay: ColorRect = $CRTLayer/CRTOverlay
-@onready var _hud: CanvasLayer = $HUD
 
 var _persist_vp_a: SubViewport
 var _persist_vp_b: SubViewport
@@ -69,14 +68,25 @@ var _banner_timer: float = 0.0
 var _banner_duration: float = 2.8
 var _banner_queue: Array[Dictionary] = []
 var _bgm_player: AudioStreamPlayer
+var _bgm_fade_player: AudioStreamPlayer
+var _bgm_crossfade_timer: float = 0.0
+const BGM_CROSSFADE_DURATION: float = 2.2
 var _bgm_muted: bool = false
+var _bgm_repeat: bool = false
 var _sfx_muted: bool = false
 var _bgm_track_idx: int = 0
 var _sfx: VectorSFX
 const BGM_TRACKS := [
-	{"name": "ZERO-G", "path": "res://assets/music/vectorbit_zero_g.ogg"},
-	{"name": "HYPERSPACE RUN", "path": "res://assets/music/hyperspace_run.ogg"},
 	{"name": "CRT DRIFT", "path": "res://assets/music/crt_drift.ogg"},
+	{"name": "ZERO-G", "path": "res://assets/music/zero_g.ogg"},
+	{"name": "PHOSPHOR BLOOM", "path": "res://assets/music/phosphor_bloom.ogg"},
+	{"name": "LISSAJOUS DREAMS", "path": "res://assets/music/lissajous_dreams.ogg"},
+	{"name": "SCANLINE LULLABY", "path": "res://assets/music/scanline_lullaby.ogg"},
+	{"name": "CATHODE HORIZON", "path": "res://assets/music/cathode_horizon.ogg"},
+	{"name": "VECTOR SOLSTICE", "path": "res://assets/music/vector_solstice.ogg"},
+	{"name": "APOGEE GLASS", "path": "res://assets/music/apogee_glass.ogg"},
+	{"name": "DEEP TELEMETRY", "path": "res://assets/music/deep_telemetry.ogg"},
+	{"name": "HYPERSPACE RUN", "path": "res://assets/music/hyperspace_run.ogg"},
 ]
 
 func _show_vector_banner(text: String, duration: float = 2.8, clear_queue: bool = true) -> void:
@@ -168,6 +178,16 @@ func set_music_enabled(enabled: bool) -> void:
 	_bgm_muted = not enabled
 	if _bgm_player:
 		_bgm_player.stream_paused = _bgm_muted
+	if _bgm_fade_player:
+		_bgm_fade_player.stream_paused = _bgm_muted
+
+func is_repeat_track() -> bool:
+	return _bgm_repeat
+
+func set_repeat_track(enabled: bool) -> void:
+	_bgm_repeat = enabled
+	if _bgm_player and _bgm_player.stream is AudioStreamOggVorbis:
+		(_bgm_player.stream as AudioStreamOggVorbis).loop = _bgm_repeat
 
 func is_sfx_enabled() -> bool:
 	return not _sfx_muted
@@ -196,7 +216,7 @@ func _set_paused(paused: bool) -> void:
 			_pause_start_usec = Time.get_ticks_usec()
 		else:
 			_run_start_usec += Time.get_ticks_usec() - _pause_start_usec
-	if _bgm_player:
+	if _bgm_player and _bgm_crossfade_timer <= 0.0:
 		_bgm_player.volume_db = -15.0 if paused else -8.0
 	if _sfx:
 		_sfx.play("pause_on" if paused else "pause_off", -10.0)
@@ -213,14 +233,20 @@ func _setup_sfx() -> void:
 
 func _setup_bgm() -> void:
 	_bgm_player = AudioStreamPlayer.new()
-	_bgm_player.name = "BGMPlayer"
+	_bgm_player.name = "BGMPlayerA"
 	_bgm_player.volume_db = -8.0
 	_bgm_player.process_mode = Node.PROCESS_MODE_ALWAYS
-	_bgm_player.finished.connect(func() -> void: _next_track(false))
 	add_child(_bgm_player)
-	_play_track(_bgm_track_idx, false)
 
-func _play_track(idx: int, announce: bool = true) -> void:
+	_bgm_fade_player = AudioStreamPlayer.new()
+	_bgm_fade_player.name = "BGMPlayerB"
+	_bgm_fade_player.volume_db = -60.0
+	_bgm_fade_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_bgm_fade_player)
+
+	_play_track(_bgm_track_idx, false, false)
+
+func _play_track(idx: int, announce: bool = true, crossfade: bool = true) -> void:
 	if not _bgm_player or BGM_TRACKS.is_empty():
 		return
 	_bgm_track_idx = posmod(idx, BGM_TRACKS.size())
@@ -229,12 +255,54 @@ func _play_track(idx: int, announce: bool = true) -> void:
 	if not stream:
 		return
 	if stream is AudioStreamOggVorbis:
-		(stream as AudioStreamOggVorbis).loop = false
-	_bgm_player.stream = stream
-	_bgm_player.play()
-	_bgm_player.stream_paused = _bgm_muted
+		(stream as AudioStreamOggVorbis).loop = _bgm_repeat
+
+	if crossfade and _bgm_fade_player and _bgm_player.playing:
+		# Swap decks so the outgoing track fades down smoothly while the new track fades in
+		var old_active := _bgm_player
+		_bgm_player = _bgm_fade_player
+		_bgm_fade_player = old_active
+		_bgm_player.stream = stream
+		_bgm_player.volume_db = -42.0
+		_bgm_player.play()
+		_bgm_player.stream_paused = _bgm_muted
+		_bgm_crossfade_timer = BGM_CROSSFADE_DURATION
+	else:
+		_bgm_player.stream = stream
+		_bgm_player.volume_db = -15.0 if _is_paused else -8.0
+		_bgm_player.play()
+		_bgm_player.stream_paused = _bgm_muted
+		_bgm_crossfade_timer = 0.0
+		if _bgm_fade_player:
+			_bgm_fade_player.stop()
+
 	if announce:
 		_show_vector_banner(String(entry["name"]), 2.8)
+
+func _update_bgm_crossfade(delta: float) -> void:
+	if not _bgm_player:
+		return
+	var target_db := -15.0 if _is_paused else -8.0
+	if _bgm_crossfade_timer > 0.0:
+		_bgm_crossfade_timer = maxf(0.0, _bgm_crossfade_timer - delta)
+		var u := 1.0 - (_bgm_crossfade_timer / BGM_CROSSFADE_DURATION)
+		var fade_in := sin(u * PI * 0.5)
+		var fade_out := cos(u * PI * 0.5)
+		_bgm_player.volume_db = target_db + linear_to_db(maxf(fade_in, 0.001))
+		if _bgm_fade_player and _bgm_fade_player.playing:
+			_bgm_fade_player.volume_db = target_db + linear_to_db(maxf(fade_out, 0.001))
+		if _bgm_crossfade_timer <= 0.0:
+			_bgm_player.volume_db = target_db
+			if _bgm_fade_player:
+				_bgm_fade_player.stop()
+	elif not _bgm_muted and not _bgm_repeat and _bgm_player.stream:
+		if _bgm_player.playing:
+			var len_s := _bgm_player.stream.get_length()
+			var pos_s := _bgm_player.get_playback_position()
+			if len_s > BGM_CROSSFADE_DURATION + 1.0 and (len_s - pos_s) <= BGM_CROSSFADE_DURATION:
+				_next_track(false)
+		else:
+			_next_track(false)
 
 func _next_track(announce: bool = true) -> void:
 	_play_track(_bgm_track_idx + 1, announce)
@@ -376,13 +444,21 @@ func get_persistence() -> float:
 	return persistence
 
 func _get_target_vp_size() -> Vector2i:
+	var raw := Vector2i(1280, 720)
 	var win := get_window()
 	if win and win.size.x > 0 and win.size.y > 0:
-		return win.size
-	var r := Vector2i(get_viewport().get_visible_rect().size)
-	if r.x < 1 or r.y < 1:
-		return Vector2i(1280, 720)
-	return r
+		raw = win.size
+	else:
+		var r := Vector2i(get_viewport().get_visible_rect().size)
+		if r.x >= 1 and r.y >= 1:
+			raw = r
+	# Cap internal SubViewport height to prevent WebGL2/HiDPI fullscreen fill-rate cliffs
+	# (RGBA16F HDR + CRT mipmap bloom scales quadratically with pixel count).
+	var max_h := 720 if OS.has_feature("web") else 1080
+	if raw.y > max_h:
+		var scale := float(max_h) / float(raw.y)
+		return Vector2i(maxi(1, int(round(raw.x * scale))), max_h)
+	return raw
 
 func _setup_persistence_buffers() -> void:
 	var persist_shader: Shader = load("res://shaders/phosphor_persist.gdshader")
@@ -392,7 +468,6 @@ func _setup_persistence_buffers() -> void:
 	if _beam_vp:
 		_beam_vp.size = init_size
 		_beam_vp.use_hdr_2d = true
-		_beam_vp.msaa_2d = Viewport.MSAA_4X
 
 	var pair_a := _create_persist_vp("PersistA", init_size, persist_shader)
 	_persist_vp_a = pair_a["vp"]
@@ -495,6 +570,7 @@ func _process(delta: float) -> void:
 			_warp_scroll += delta * lerpf(0.8, 7.5, cur_streak)
 		else:
 			_warp_scroll = 0.0
+	_update_bgm_crossfade(maxf(delta, 0.016))
 	if not _renderer or not _ship or not _active_palette:
 		return
 
@@ -640,23 +716,23 @@ func _draw_beacon_indicator(
 			return
 		# Far-range on-screen locator: open 'V' right above the distant target with distance readout
 		var target_pt := Vector2(sx, sy)
-		var sz := 11.0 * scale_factor
-		var tip := target_pt + Vector2(0.0, -6.0 * scale_factor)
-		var wing_l := tip + Vector2(-sz * 0.72, -sz * 0.95)
-		var wing_r := tip + Vector2(sz * 0.72, -sz * 0.95)
-		_renderer.add_segment_2d(tip, wing_l, col, 1.0)
-		_renderer.add_segment_2d(tip, wing_r, col, 1.0)
+		var os_sz := 11.0 * scale_factor
+		var os_tip := target_pt + Vector2(0.0, -6.0 * scale_factor)
+		var os_wing_l := os_tip + Vector2(-os_sz * 0.72, -os_sz * 0.95)
+		var os_wing_r := os_tip + Vector2(os_sz * 0.72, -os_sz * 0.95)
+		_renderer.add_segment_2d(os_tip, os_wing_l, col, 1.0)
+		_renderer.add_segment_2d(os_tip, os_wing_r, col, 1.0)
 
-		var lbl_col := _active_palette.text
-		lbl_col.a = 0.88 * pulse
+		var os_lbl_col := _active_palette.text
+		os_lbl_col.a = 0.88 * pulse
 		VectorscopeFont.draw_text_centered(
 			_renderer,
 			dist_text,
-			tip + Vector2(0.0, -22.0 * scale_factor),
+			os_tip + Vector2(0.0, -22.0 * scale_factor),
 			11.0 * scale_factor,
 			0.62,
 			0.22,
-			lbl_col,
+			os_lbl_col,
 			0.72,
 			1.0,
 			0.0
@@ -728,7 +804,7 @@ func _setup_gpu_benchmark() -> void:
 	var init_size := _get_target_vp_size()
 	_gpu_vp.size = init_size
 	_gpu_vp.use_hdr_2d = true
-	_gpu_vp.msaa_3d = Viewport.MSAA_4X
+	_gpu_vp.msaa_3d = Viewport.MSAA_DISABLED if OS.has_feature("web") else Viewport.MSAA_4X
 	if _gpu_display:
 		_gpu_display.texture = _gpu_vp.get_texture()
 		_gpu_display.visible = false
@@ -827,8 +903,8 @@ func _rebuild_gpu_instanced_icos() -> void:
 		)
 		var rot := Vector3(rng.randf_range(0.0, 360.0), rng.randf_range(0.0, 360.0), rng.randf_range(0.0, 360.0))
 		var r_sz := rng.randf_range(3.5, 11.0)
-		var basis := Basis.from_euler(Vector3(deg_to_rad(rot.x), deg_to_rad(rot.y), deg_to_rad(rot.z))).scaled(Vector3.ONE * r_sz)
-		mm.set_instance_transform(i, Transform3D(basis, pos))
+		var inst_basis := Basis.from_euler(Vector3(deg_to_rad(rot.x), deg_to_rad(rot.y), deg_to_rad(rot.z))).scaled(Vector3.ONE * r_sz)
+		mm.set_instance_transform(i, Transform3D(inst_basis, pos))
 		var c: Color = cols[rng.randi() % cols.size()]
 		mm.set_instance_custom_data(i, Color(c.r, c.g, c.b, 1.0))
 	_gpu_ico_mmi.multimesh = mm
@@ -861,7 +937,6 @@ func _rebuild_gpu_single_mesh() -> void:
 			var a0 := TAU * float(s) / float(segs)
 			var a1 := TAU * float(s + 1) / float(segs)
 			var p00 := Vector3(cos(a0) * r0, sin(a0) * r0, z0)
-			var p01 := Vector3(cos(a1) * r0, sin(a1) * r0, z0)
 			var p10 := Vector3(cos(a0) * r1, sin(a0) * r1, z1)
 			var p11 := Vector3(cos(a1) * r1, sin(a1) * r1, z1)
 			# Edges of the 2 triangles in this quad cell
@@ -1180,7 +1255,6 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 
 	for i in range(_stars.size()):
 		var p := ship_pos + _stars[i]
-		var s := _star_sizes[i]
 		if streak > 0.005:
 			# Every star stretches strictly along the jump axis following the acceleration curve,
 			# reaching all the way from the vanishing point ahead to off the edge of the screen behind.

@@ -1,0 +1,61 @@
+// VECTORBIT — Vector Solstice (90 BPM, G Dorian, 48-bar loop)
+setcpm(90 / 4)
+
+const pad = note("<[g2,d3,f3,bb3] [c3,g3,bb3,e4] [eb3,bb3,d4,g4] [d3,a3,c4,f4]>")
+    .s("sine")
+    .detune(rand.range(-6, 6))
+    .lpf(sine.range(460, 900).slow(12))
+    .attack(1.1)
+    .decay(0.55)
+    .sustain(0.85)
+    .release(2.0)
+    .room(0.93).size(0.95)
+    .gain(0.23)
+
+const chimes = note("<[d5 ~ f5 ~ g5 ~ bb5 ~] [a5 ~ ~ g5 ~ e5 ~ ~] [g5 ~ f5 d5 ~ c5 ~ ~] [a4 ~ ~ ~ c5 ~ ~ ~]>")
+    .s("triangle")
+    .lpf(sine.range(1200, 2900).slow(9))
+    .attack(0.03)
+    .decay(0.36)
+    .sustain(0.06)
+    .release(0.6)
+    .delay(0.58).delaytime(0.5).delayfeedback(0.55)
+    .room(0.9).size(0.92)
+    .pan(sine.range(0.25, 0.75).slow(8))
+    .gain(0.16)
+
+const orbit = note("<[g3 bb3 d4 f4] [c4 e4 g4 bb4] [eb4 g4 bb4 d5] [d4 f4 a4 c5]>")
+    .s("sine")
+    .lpf(2100)
+    .decay(0.18).sustain(0.02).release(0.24)
+    .delay(0.54).delaytime(0.375).delayfeedback(0.54)
+    .room(0.8)
+    .pan(sine.range(0.28, 0.72).slow(5))
+    .gain(0.18)
+
+const bass = note("<g1 c2 eb2 d2>")
+    .s("triangle")
+    .lpf(250)
+    .attack(0.24)
+    .decay(0.4)
+    .sustain(0.72)
+    .release(0.8)
+    .room(0.25)
+    .gain(0.36)
+
+const pulse = s("bd ~ ~ ~ ~ ~ bd ~")
+    .lpf(110).gain(0.28)
+
+const dust = s("~ hh ~ ~ ~ hh ~ ~")
+    .hpf(6400).decay(0.05)
+    .pan(sine.range(0.22, 0.78).slow(5))
+    .room(0.5)
+    .gain(0.085)
+
+arrange(
+    [8, stack(pad, orbit)],
+    [8, stack(pad, bass, orbit, chimes)],
+    [16, stack(pad, bass, orbit, chimes, pulse, dust)],
+    [8, stack(pad, chimes.lpf(1350), dust)],
+    [8, stack(pad, orbit)]
+)

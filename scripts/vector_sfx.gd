@@ -133,7 +133,6 @@ func _pokey_hyperspace_charge(arm_dur: float, tail_dur: float, amp: float) -> Au
 
 	for i in count:
 		var t_sec := float(i) / float(SAMPLE_RATE)
-		var step_t := floorf((float(i) / float(count)) * total_ticks) / total_ticks
 		var out := 0.0
 		if i < arm_samples:
 			# Arming phase: exponential rising turbine + plasma shimmer

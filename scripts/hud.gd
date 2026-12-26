@@ -18,6 +18,7 @@ var _pause_settings_box: VBoxContainer
 var _settings_btn: Button
 var _music_btn: Button
 var _sfx_btn: Button
+var _repeat_btn: Button
 var _back_btn: Button
 var _in_pause_settings: bool = false
 var _was_paused: bool = false
@@ -140,6 +141,14 @@ func _ready() -> void:
 	)
 	_pause_settings_box.add_child(_sfx_btn)
 
+	_repeat_btn = _make_vector_button("REPEAT: OFF", mono_font)
+	_repeat_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		if _world and _world.has_method("set_repeat_track"):
+			_world.set_repeat_track(not _world.is_repeat_track())
+	)
+	_pause_settings_box.add_child(_repeat_btn)
+
 	_back_btn = _make_vector_button("BACK", mono_font)
 	_back_btn.pressed.connect(func() -> void:
 		_play_ui_sfx("ui_back")
@@ -163,6 +172,7 @@ func _ensure_ui_gamepad_bindings() -> void:
 		if not InputMap.has_action(action):
 			continue
 		var ev := InputEventJoypadButton.new()
+		ev.device = -1 # Accept input from ALL connected gamepads
 		ev.button_index = btn_idx
 		if not InputMap.action_has_event(action, ev):
 			InputMap.action_add_event(action, ev)
@@ -254,7 +264,6 @@ func _process(delta: float) -> void:
 
 	if not _ship:
 		return
-	var p := _ship.global_position
 	var spd: float = _ship.get_speed() if _ship.has_method("get_speed") else 0.0
 	var pal_name: String = _world.get_palette_name() if (_world and _world.has_method("get_palette_name")) else ""
 	var gate_str := ""
@@ -297,6 +306,8 @@ func _process(delta: float) -> void:
 				_music_btn.text = "MUSIC: ON" if _world.is_music_enabled() else "MUSIC: OFF"
 			if _sfx_btn and _world.has_method("is_sfx_enabled"):
 				_sfx_btn.text = "SFX: ON" if _world.is_sfx_enabled() else "SFX: OFF"
+			if _repeat_btn and _world.has_method("is_repeat_track"):
+				_repeat_btn.text = "REPEAT: ON" if _world.is_repeat_track() else "REPEAT: OFF"
 	_was_paused = paused
 
 	if _ship.has_method("is_mouse_captured") and _ship.is_mouse_captured():

@@ -1,0 +1,61 @@
+// VECTORBIT — Lissajous Dreams (96 BPM, D Dorian, 48-bar loop)
+setcpm(96 / 4)
+
+const pad = note("<[d3,a3,c4,f4] [g3,d4,f4,b4] [c3,g3,b3,e4] [a2,e3,g3,c4]>")
+    .s("sine")
+    .detune(rand.range(-7, 7))
+    .lpf(sine.range(500, 960).slow(10))
+    .attack(0.95)
+    .decay(0.5)
+    .sustain(0.84)
+    .release(1.9)
+    .room(0.91).size(0.94)
+    .gain(0.22)
+
+const lead = note("<[a4 ~ c5 d5 ~ e5 f5 ~] [g5 ~ e5 d5 ~ c5 ~ ~] [e5 ~ g5 ~ a5 ~ g5 e5] [d5 ~ ~ c5 ~ ~ a4 ~]>")
+    .s("triangle")
+    .lpf(sine.range(1300, 3100).slow(8))
+    .attack(0.025)
+    .decay(0.32)
+    .sustain(0.08)
+    .release(0.55)
+    .delay(0.55).delaytime(0.375).delayfeedback(0.55)
+    .room(0.88).size(0.9)
+    .pan(sine.range(0.26, 0.74).slow(7))
+    .gain(0.17)
+
+const orbit = note("<[d4 f4 a4 c5] [g3 b3 d4 f4] [c4 e4 g4 b4] [a3 c4 e4 g4]>")
+    .s("sine")
+    .lpf(2300)
+    .decay(0.16).sustain(0.02).release(0.22)
+    .delay(0.52).delaytime(0.5).delayfeedback(0.5)
+    .room(0.78)
+    .pan(sine.range(0.3, 0.7).slow(5))
+    .gain(0.18)
+
+const bass = note("<d2 g1 c2 a1>")
+    .s("triangle")
+    .lpf(sine.range(210, 340).slow(8))
+    .attack(0.2)
+    .decay(0.35)
+    .sustain(0.68)
+    .release(0.75)
+    .room(0.22)
+    .gain(0.36)
+
+const pulse = s("bd ~ ~ ~ bd ~ ~ [~ bd]")
+    .lpf(115).gain(0.28)
+
+const dust = s("~ hh ~ hh ~ ~ [hh hh] ~")
+    .hpf(5800).decay(0.045)
+    .pan(sine.range(0.18, 0.82).slow(4))
+    .room(0.48)
+    .gain(0.09)
+
+arrange(
+    [8, stack(pad, orbit)],
+    [8, stack(pad, bass, orbit, lead)],
+    [16, stack(pad, bass, orbit, lead, pulse, dust)],
+    [8, stack(pad, lead.lpf(1500), dust)],
+    [8, stack(pad, orbit)]
+)

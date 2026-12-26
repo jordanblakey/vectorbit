@@ -1,0 +1,61 @@
+// VECTORBIT — Deep Telemetry (94 BPM, Bb Lydian, 48-bar loop)
+setcpm(94 / 4)
+
+const pad = note("<[bb2,f3,c4,e4] [g2,d3,a3,f4] [f2,c3,g3,a3] [e2,b2,f#3,d4]>")
+    .s("sine")
+    .detune(rand.range(-7, 7))
+    .lpf(sine.range(440, 880).slow(14))
+    .attack(1.3)
+    .decay(0.65)
+    .sustain(0.87)
+    .release(2.2)
+    .room(0.94).size(0.96)
+    .gain(0.24)
+
+const telemetry = note("<[f5 ~ ~ ~ e5 ~ d5 ~] [~ ~ a5 ~ g5 ~ ~ ~] [c5 ~ d5 ~ f5 ~ ~ ~] [~ ~ ~ e5 ~ ~ c5 ~]>")
+    .s("sine")
+    .lpf(sine.range(1300, 2600).slow(11))
+    .attack(0.015)
+    .decay(0.28)
+    .sustain(0.03)
+    .release(0.65)
+    .delay(0.62).delaytime(0.5).delayfeedback(0.6)
+    .room(0.92).size(0.94)
+    .pan(sine.range(0.2, 0.8).slow(10))
+    .gain(0.17)
+
+const orbit = note("<[bb3 f4 a4 e5] [g3 d4 f4 c5] [f3 c4 e4 a4] [e3 b3 d4 g#4]>")
+    .s("triangle")
+    .lpf(1950)
+    .decay(0.18).sustain(0.02).release(0.26)
+    .delay(0.54).delaytime(0.375).delayfeedback(0.54)
+    .room(0.82)
+    .pan(sine.range(0.3, 0.7).slow(6))
+    .gain(0.15)
+
+const bass = note("<bb1 g1 f1 e1>")
+    .s("triangle")
+    .lpf(235)
+    .attack(0.28)
+    .decay(0.42)
+    .sustain(0.74)
+    .release(0.88)
+    .room(0.26)
+    .gain(0.36)
+
+const pulse = s("bd ~ ~ ~ ~ ~ bd ~")
+    .lpf(108).gain(0.27)
+
+const dust = s("~ hh ~ ~ ~ [hh ~] ~ hh")
+    .hpf(6500).decay(0.045)
+    .pan(sine.range(0.22, 0.78).slow(5))
+    .room(0.52)
+    .gain(0.08)
+
+arrange(
+    [8, stack(pad, orbit)],
+    [8, stack(pad, bass, orbit, telemetry)],
+    [16, stack(pad, bass, orbit, telemetry, pulse, dust)],
+    [8, stack(pad, telemetry.lpf(1300), dust)],
+    [8, stack(pad, orbit)]
+)

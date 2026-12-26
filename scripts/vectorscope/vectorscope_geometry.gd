@@ -199,7 +199,7 @@ static func draw_box(
 	trim_end: float = 1.0,
 	xform: Transform3D = Transform3D.IDENTITY,
 	dash_freq: float = 0.0,
-	depth_fade: float = 0.75
+	_depth_fade: float = 0.75
 ) -> void:
 	var hx: float = size.x * 0.5
 	var hy: float = size.y * 0.5

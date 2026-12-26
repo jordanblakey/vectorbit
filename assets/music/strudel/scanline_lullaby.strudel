@@ -1,0 +1,61 @@
+// VECTORBIT — Scanline Lullaby (84 BPM, Eb Lydian, 48-bar loop)
+setcpm(84 / 4)
+
+const pad = note("<[eb3,bb3,f4,a4] [c3,g3,d4,g4] [ab2,eb3,bb3,d4] [g2,d3,a3,f4]>")
+    .s("sine")
+    .detune(rand.range(-6, 6))
+    .lpf(sine.range(420, 820).slow(16))
+    .attack(1.4)
+    .decay(0.7)
+    .sustain(0.88)
+    .release(2.4)
+    .room(0.95).size(0.97)
+    .gain(0.24)
+
+const box = note("<[g5 ~ a5 ~ bb5 ~ ~ ~] [f5 ~ ~ g5 ~ eb5 ~ ~] [d5 ~ f5 ~ g5 ~ ~ ~] [bb4 ~ ~ ~ d5 ~ ~ ~]>")
+    .s("sine")
+    .lpf(sine.range(1400, 2800).slow(12))
+    .attack(0.02)
+    .decay(0.42)
+    .sustain(0.04)
+    .release(0.8)
+    .delay(0.62).delaytime(0.5).delayfeedback(0.6)
+    .room(0.94).size(0.95)
+    .pan(sine.range(0.24, 0.76).slow(11))
+    .gain(0.18)
+
+const orbit = note("<[eb4 bb4 d5 a5] [c4 g4 bb4 f5] [ab3 eb4 g4 d5] [g3 d4 f4 c5]>")
+    .s("triangle")
+    .lpf(1850)
+    .decay(0.2).sustain(0.02).release(0.28)
+    .delay(0.56).delaytime(0.375).delayfeedback(0.56)
+    .room(0.85)
+    .pan(sine.range(0.32, 0.68).slow(7))
+    .gain(0.14)
+
+const bass = note("<eb1 c2 ab1 g1>")
+    .s("triangle")
+    .lpf(220)
+    .attack(0.35)
+    .decay(0.45)
+    .sustain(0.75)
+    .release(0.95)
+    .room(0.28)
+    .gain(0.35)
+
+const pulse = s("bd ~ ~ ~ ~ ~ ~ ~")
+    .lpf(98).gain(0.26)
+
+const dust = s("~ ~ hh ~ ~ ~ [hh ~] ~")
+    .hpf(6800).decay(0.05)
+    .pan(sine.range(0.25, 0.75).slow(6))
+    .room(0.58)
+    .gain(0.075)
+
+arrange(
+    [8, stack(pad, box)],
+    [8, stack(pad, bass, orbit, box)],
+    [16, stack(pad, bass, orbit, box, pulse, dust)],
+    [8, stack(pad, box.lpf(1250), dust)],
+    [8, stack(pad, orbit)]
+)

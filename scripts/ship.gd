@@ -231,11 +231,11 @@ func _physics_process(delta: float) -> void:
 	else:
 		_boost_strength = maxf(0.0, _boost_strength - delta * 2.2)
 
-	var is_boosting := _boost_timer > 0.0
+	var boosting_active := _boost_timer > 0.0
 	# Smooth ramp-in (first 0.25s) and gentle taper-out (last 0.45s) for a sustained, controllable burn
 	var boost_factor := get_boost_strength()
 	var world_accel := transform.basis * (_local_input * move_accel)
-	if is_boosting:
+	if boosting_active:
 		world_accel += (-transform.basis.z) * (boost_accel * boost_factor)
 	velocity += world_accel * delta
 
@@ -247,7 +247,7 @@ func _physics_process(delta: float) -> void:
 	var current_cap := lerpf(max_speed, boost_max_speed, boost_factor)
 	if velocity.length() > current_cap:
 		# Smoothly bleed back down after boost ends instead of snapping
-		if not is_boosting and velocity.length() > max_speed + 0.5:
+		if not boosting_active and velocity.length() > max_speed + 0.5:
 			var target_spd := lerpf(velocity.length(), max_speed, 0.9 * delta)
 			velocity = velocity.normalized() * target_spd
 		else:
@@ -257,9 +257,9 @@ func _physics_process(delta: float) -> void:
 	if _jump_cooldown_timer > 0.0:
 		_jump_cooldown_timer = maxf(0.0, _jump_cooldown_timer - delta)
 	var jump_pressed := Input.is_action_pressed("jump")
-	var is_warping := _jump_timer > 0.0 or _jump_holding
+	var warping_active := _jump_timer > 0.0 or _jump_holding
 
-	if not is_warping:
+	if not warping_active:
 		if jump_pressed and _jump_cooldown_timer <= 0.0:
 			if not _jump_arming and _jump_sfx_player and _jump_sfx_player.stream and not (_sfx and _sfx.muted):
 				_jump_sfx_fading = false
@@ -797,6 +797,7 @@ func _ensure_joy_axis(action: StringName, axis: JoyAxis, value: float) -> void:
 	if not InputMap.has_action(action):
 		InputMap.add_action(action, 0.15)
 	var ev := InputEventJoypadMotion.new()
+	ev.device = -1 # Accept input from ALL connected gamepads (generic / multi-slot / virtual)
 	ev.axis = axis
 	ev.axis_value = value
 	if not InputMap.action_has_event(action, ev):
@@ -806,6 +807,7 @@ func _ensure_joy_button(action: StringName, button: JoyButton) -> void:
 	if not InputMap.has_action(action):
 		InputMap.add_action(action, 0.15)
 	var ev := InputEventJoypadButton.new()
+	ev.device = -1 # Accept input from ALL connected gamepads (generic / multi-slot / virtual)
 	ev.button_index = button
 	if not InputMap.action_has_event(action, ev):
 		InputMap.action_add_event(action, ev)

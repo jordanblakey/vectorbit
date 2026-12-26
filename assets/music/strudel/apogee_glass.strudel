@@ -1,0 +1,64 @@
+// VECTORBIT — Apogee Glass (108 BPM, E Lydian, 48-bar loop)
+setcpm(108 / 4)
+
+const pad = note("<[e3,b3,f#4,a#4] [c#3,g#3,d#4,b4] [b2,f#3,c#4,d#4] [a2,e3,b3,g#4]>")
+    .s("sine")
+    .detune(rand.range(-7, 7))
+    .lpf(sine.range(520, 1120).slow(10))
+    .attack(0.85)
+    .decay(0.45)
+    .sustain(0.82)
+    .release(1.7)
+    .room(0.91).size(0.94)
+    .gain(0.21)
+
+const ripple = note("<[b4 f#5 a#5 e6] [g#4 d#5 f#5 c#6] [f#4 c#5 e5 b5] [e4 b4 d#5 a5]>")
+    .s("triangle")
+    .lpf(sine.range(1400, 3600).slow(8))
+    .attack(0.015)
+    .decay(0.2)
+    .sustain(0.03)
+    .release(0.32)
+    .delay(0.55).delaytime(0.25).delayfeedback(0.54)
+    .room(0.86).size(0.9)
+    .pan(sine.range(0.22, 0.78).slow(5))
+    .gain(0.16)
+
+const motif = note("<[b5 ~ a#5 ~ g#5 ~ f#5 ~] [g#5 ~ ~ b5 ~ c#6 ~ ~] [f#5 ~ a#5 b5 ~ d#6 ~ ~] [b4 ~ ~ ~ f#5 ~ ~ ~]>")
+    .s("sine")
+    .lpf(2800)
+    .attack(0.02)
+    .decay(0.32)
+    .sustain(0.08)
+    .release(0.55)
+    .delay(0.58).delaytime(0.375).delayfeedback(0.56)
+    .room(0.88)
+    .pan(sine.range(0.3, 0.7).slow(7))
+    .gain(0.18)
+
+const bass = note("<e1 c#2 b1 a1>")
+    .s("triangle")
+    .lpf(290)
+    .attack(0.16)
+    .decay(0.32)
+    .sustain(0.66)
+    .release(0.65)
+    .room(0.2)
+    .gain(0.35)
+
+const pulse = s("bd ~ ~ ~ bd ~ ~ ~")
+    .lpf(122).gain(0.29)
+
+const dust = s("~ hh ~ hh ~ ~ hh [hh hh]")
+    .hpf(6000).decay(0.038)
+    .pan(sine.range(0.18, 0.82).slow(4))
+    .room(0.44)
+    .gain(0.09)
+
+arrange(
+    [8, stack(pad, ripple)],
+    [8, stack(pad, bass, ripple, motif)],
+    [16, stack(pad, bass, ripple, motif, pulse, dust)],
+    [8, stack(pad, motif.lpf(1500), dust)],
+    [8, stack(pad, ripple)]
+)

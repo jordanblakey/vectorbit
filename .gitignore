@@ -8,6 +8,9 @@ Godot_v4.8-stable_win64.exe/
 # Build output
 builds/
 
+# Raw lossless Strudel WAV takes (keep locally, export OGGs)
+assets/music/wav/
+
 # Local Steam dev file
 steam_appid.txt
 

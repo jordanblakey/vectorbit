@@ -1,0 +1,61 @@
+// VECTORBIT — Cathode Horizon (104 BPM, A Lydian, 48-bar loop)
+setcpm(104 / 4)
+
+const pad = note("<[a2,e3,b3,d#4] [f#2,c#3,g#3,e4] [d2,a2,e3,g#3] [e2,b2,f#3,c#4]>")
+    .s("sine")
+    .detune(rand.range(-7, 7))
+    .lpf(sine.range(540, 1080).slow(10))
+    .attack(0.9)
+    .decay(0.5)
+    .sustain(0.84)
+    .release(1.8)
+    .room(0.92).size(0.94)
+    .gain(0.22)
+
+const glass = note("<[e5 ~ d#5 c#5 ~ b4 ~ ~] [c#5 ~ e5 f#5 ~ g#5 ~ ~] [a5 ~ g#5 e5 ~ d#5 ~ ~] [f#5 ~ ~ ~ e5 ~ ~ ~]>")
+    .s("triangle")
+    .lpf(sine.range(1500, 3400).slow(8))
+    .attack(0.02)
+    .decay(0.28)
+    .sustain(0.07)
+    .release(0.5)
+    .delay(0.56).delaytime(0.375).delayfeedback(0.56)
+    .room(0.88).size(0.9)
+    .pan(sine.range(0.2, 0.8).slow(6))
+    .gain(0.17)
+
+const orbit = note("<[a3 e4 g#4 d#5] [f#3 c#4 e4 b4] [d3 a3 c#4 g#4] [e3 b3 d#4 a4]>")
+    .s("sine")
+    .lpf(2400)
+    .decay(0.15).sustain(0.02).release(0.2)
+    .delay(0.52).delaytime(0.25).delayfeedback(0.52)
+    .room(0.78)
+    .pan(sine.range(0.3, 0.7).slow(4))
+    .gain(0.18)
+
+const bass = note("<a1 f#1 d2 e1>")
+    .s("triangle")
+    .lpf(280)
+    .attack(0.18)
+    .decay(0.35)
+    .sustain(0.68)
+    .release(0.68)
+    .room(0.22)
+    .gain(0.35)
+
+const pulse = s("bd ~ ~ ~ ~ ~ bd ~")
+    .lpf(120).gain(0.29)
+
+const dust = s("~ hh ~ ~ hh ~ [hh hh] ~")
+    .hpf(6200).decay(0.04)
+    .pan(sine.range(0.18, 0.82).slow(4))
+    .room(0.46)
+    .gain(0.09)
+
+arrange(
+    [8, stack(pad, orbit)],
+    [8, stack(pad, bass, orbit, glass)],
+    [16, stack(pad, bass, orbit, glass, pulse, dust)],
+    [8, stack(pad, glass.lpf(1550), dust)],
+    [8, stack(pad, orbit)]
+)
