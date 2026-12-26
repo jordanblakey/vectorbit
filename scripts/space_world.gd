@@ -545,6 +545,11 @@ func _configure_shaders() -> void:
 
 	if _crt_overlay and _crt_overlay.material is ShaderMaterial:
 		var cm := _crt_overlay.material as ShaderMaterial
+		# Use mipmap-free Gaussian bloom strictly on WebGL2 to avoid 4K fullscreen glGenerateMipmap stalls
+		if OS.has_feature("web"):
+			var web_shader: Shader = load("res://shaders/crt_post_web.gdshader")
+			if web_shader:
+				cm.shader = web_shader
 		cm.set_shader_parameter("scanline_strength", 0.0)
 		cm.set_shader_parameter("scanline_density", 360.0)
 		cm.set_shader_parameter("aberration", 0.002)
