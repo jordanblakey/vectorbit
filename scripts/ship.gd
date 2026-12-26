@@ -12,11 +12,16 @@ extends Node3D
 @export var boost_duration: float = 1.35
 @export var boost_cooldown: float = 3.5
 
+@export var jump_distance: float = 300.0
+@export var jump_duration: float = 0.75
+@export var jump_cooldown: float = 4.5
+@export var jump_exponent: float = 6.0
+
 @export var turn_speed: float = 2.2
 @export var roll_speed: float = 2.4
 @export var roll_accel: float = 4.5
 @export var max_roll_speed: float = 3.4
-@export var roll_damping: float = 1.8
+@export var roll_damping: float = 1.9
 @export var mouse_sensitivity: float = 0.0025
 
 @export var camera_offset: Vector3 = Vector3(0.0, 2.5, 9.2)
@@ -35,6 +40,9 @@ var _roll_val: float = 0.0
 var _roll_velocity: float = 0.0
 var _boost_timer: float = 0.0
 var _boost_cooldown_timer: float = 0.0
+var _jump_timer: float = 0.0
+var _jump_cooldown_timer: float = 0.0
+var _jump_dir: Vector3 = Vector3.FORWARD
 var _local_input: Vector3 = Vector3.ZERO
 var _camera_rig: Node3D
 var _camera: Camera3D
@@ -48,7 +56,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not _mouse_captured and not block_mouse_capture:
 			_mouse_captured = true
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+	elif event is InputEventKey and event.pressed and event.physical_keycode == KEY_ESCAPE:
 		release_mouse()
 	elif event is InputEventMouseMotion and _mouse_captured:
 		_pending_mouse_delta += event.relative
@@ -63,18 +71,19 @@ func _physics_process(delta: float) -> void:
 	var yaw_input: float = Input.get_axis("turn_right", "turn_left")
 	var pitch_input: float = Input.get_axis("pitch_down", "pitch_up")
 	var roll_input: float = Input.get_axis("roll_right", "roll_left")
-	var braking := Input.is_action_pressed("brake")
+	var braking_strength: float = Input.get_action_strength("brake")
+	var braking := braking_strength > 0.05
 
 	# Roll inertia with tunable damping (0.0 = pure zero-G spin, higher = snappier stop).
-	# Holding brake adds brake_damping and fires opposite blue RCS jets.
+	# Holding brake adds brake_damping (analog on LT) and fires opposite blue RCS jets.
 	_roll_velocity = clampf(_roll_velocity + roll_input * roll_accel * delta, -max_roll_speed, max_roll_speed)
 	var brake_roll := 0.0
 	var active_roll_damp := roll_damping
 	if absf(roll_input) <= 0.05 and active_roll_damp > 0.0:
 		_roll_velocity *= exp(-active_roll_damp * delta)
 	if braking and absf(_roll_velocity) > 0.03:
-		_roll_velocity *= exp(-brake_damping * delta)
-		brake_roll = clampf(-_roll_velocity / 1.5, -1.0, 1.0)
+		_roll_velocity *= exp(-(brake_damping * braking_strength) * delta)
+		brake_roll = clampf(-_roll_velocity / 1.5, -1.0, 1.0) * braking_strength
 	if absf(roll_input) <= 0.05 and absf(_roll_velocity) < 0.02:
 		_roll_velocity = 0.0
 
@@ -151,9 +160,9 @@ func _physics_process(delta: float) -> void:
 		world_accel += (-transform.basis.z) * (boost_accel * boost_factor)
 	velocity += world_accel * delta
 
-	var damp := brake_damping if braking else linear_damping
+	var damp := (brake_damping * braking_strength) if braking else linear_damping
 	velocity *= exp(-damp * delta)
-	if braking and velocity.length() < 0.08:
+	if braking and braking_strength > 0.5 and velocity.length() < 0.08:
 		velocity = Vector3.ZERO
 
 	var current_cap := lerpf(max_speed, boost_max_speed, boost_factor)
@@ -165,21 +174,42 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity = velocity.normalized() * current_cap
 
-	global_position += velocity * delta
+	# --- Lightspeed Jump (B button / V key) ---
+	if _jump_cooldown_timer > 0.0:
+		_jump_cooldown_timer = maxf(0.0, _jump_cooldown_timer - delta)
+	if Input.is_action_just_pressed("jump") and _jump_timer <= 0.0 and _jump_cooldown_timer <= 0.0:
+		_jump_timer = jump_duration
+		_jump_cooldown_timer = jump_cooldown
+		_jump_dir = (-transform.basis.z).normalized()
+
+	var jump_move := Vector3.ZERO
+	if _jump_timer > 0.0:
+		var prev_u := 1.0 - (_jump_timer / jump_duration)
+		_jump_timer = maxf(0.0, _jump_timer - delta)
+		var curr_u := 1.0 - (_jump_timer / jump_duration)
+		# Ease-in exponential: slow wind-up accelerating rapidly to arrival, then instant drop back to base drift
+		var denom := maxf(pow(2.0, jump_exponent) - 1.0, 0.001)
+		var s_prev := (pow(2.0, jump_exponent * prev_u) - 1.0) / denom
+		var s_curr := (pow(2.0, jump_exponent * curr_u) - 1.0) / denom
+		jump_move = _jump_dir * ((s_curr - s_prev) * jump_distance)
+
+	global_position += velocity * delta + jump_move
 
 	# --- Smooth 3rd-person chase camera ---
 	if _camera_rig and _camera_rig.is_inside_tree():
-		var pos_alpha := 1.0 - exp(-camera_follow_sharpness * delta)
+		var pos_alpha := 1.0 - exp(-(camera_follow_sharpness * (2.6 if _jump_timer > 0.0 else 1.0)) * delta)
 		var rot_alpha := 1.0 - exp(-camera_rot_sharpness * delta)
 		_camera_rig.global_position = _camera_rig.global_position.lerp(global_position, pos_alpha)
 		var target_quat := transform.basis.get_rotation_quaternion()
 		var cur_quat := _camera_rig.transform.basis.get_rotation_quaternion()
 		_camera_rig.transform.basis = Basis(cur_quat.slerp(target_quat, rot_alpha)).orthonormalized()
-	# Tie camera FOV strictly to ACTUAL ship speed so it never feels like braking while still fast
+	# Tie camera FOV strictly to ACTUAL ship speed + brief warp FOV kick during lightspeed jump
 	if _camera:
 		var spd_ratio := clampf((velocity.length() - max_speed) / maxf(boost_max_speed - max_speed, 1.0), 0.0, 1.0)
-		var target_fov := lerpf(72.0, 82.0, spd_ratio)
-		_camera.fov = lerpf(_camera.fov, target_fov, 3.0 * delta)
+		var jump_kick := get_jump_streak() * 34.0
+		var target_fov := lerpf(72.0, 82.0, spd_ratio) + jump_kick
+		var fov_rate := 10.0 if jump_kick > 0.1 else (14.0 if _camera.fov > target_fov + 1.5 else 3.0)
+		_camera.fov = lerpf(_camera.fov, target_fov, fov_rate * delta)
 
 func get_speed() -> float:
 	return velocity.length()
@@ -197,6 +227,20 @@ func is_boosting() -> bool:
 
 func get_boost_cooldown() -> float:
 	return _boost_cooldown_timer
+
+func get_jump_streak() -> float:
+	if _jump_timer <= 0.0:
+		return 0.0
+	var u := 1.0 - (_jump_timer / jump_duration)
+	# Matches the exact normalized derivative (speed curve) of ease-in exponential displacement:
+	# ramps slowly, accelerates furiously, hits 1.0 right before arrival snap.
+	return clampf(pow(2.0, jump_exponent * (u - 1.0)), 0.0, 1.0)
+
+func get_jump_dir() -> Vector3:
+	return _jump_dir
+
+func get_jump_cooldown() -> float:
+	return _jump_cooldown_timer
 
 func is_mouse_captured() -> bool:
 	return _mouse_captured
@@ -309,17 +353,15 @@ func draw_vectorscope(r: VectorscopeRenderer, palette: VectorscopePalette, time_
 	var l_right := Vector3(1.4, -0.1, 1.15)
 	var l_center := Vector3(0.0, 0.05, 0.45)
 
-	# Retro thrusters (reverse thrust): near the nose on both upper faces
+	# Retro thrusters (reverse thrust): flush ellipse on upper faces, plume fires STRAIGHT FORWARD
 	if _reverse_mag > 0.04:
-		var r_len := 0.48 * _reverse_mag * flicker
-		var nf_l := _face_nozzle(l_tip, l_top, l_left, 0.62, 0.16, 0.22, l_center)
-		var nf_r := _face_nozzle(l_tip, l_right, l_top, 0.62, 0.22, 0.16, l_center)
-		_draw_rcs_jet(r, xf, nf_l["pos"], nf_l["normal"], r_len, 0.085, rcs_col)
-		_draw_rcs_jet(r, xf, nf_r["pos"], nf_r["normal"], r_len, 0.085, rcs_col)
+		var r_len := 0.56 * _reverse_mag * flicker
+		var nf_l := _face_nozzle(l_tip, l_top, l_left, 0.58, 0.20, 0.22, l_center)
+		var nf_r := _face_nozzle(l_tip, l_right, l_top, 0.58, 0.22, 0.20, l_center)
+		_draw_rcs_jet(r, xf, nf_l["pos"], nf_l["normal"], r_len, 0.085, rcs_col, Vector3(0.0, 0.0, -1.0))
+		_draw_rcs_jet(r, xf, nf_r["pos"], nf_r["normal"], r_len, 0.085, rcs_col, Vector3(0.0, 0.0, -1.0))
 
-	# Roll RCS force couple (flush on outer wing panels):
-	#   roll_input < 0 -> CW (right wing dips down) -> Top-Right + Bottom-Left fire outward
-	#   roll_input > 0 -> CCW (left wing dips down) -> Top-Left + Bottom-Right fire outward
+	# Roll RCS force couple (flush on outer wing panels, perpendicular to face normal)
 	var roll_mag := absf(_roll_val)
 	if roll_mag > 0.04:
 		var jet_len := 0.56 * roll_mag * flicker
@@ -334,31 +376,31 @@ func draw_vectorscope(r: VectorscopeRenderer, palette: VectorscopePalette, time_
 			_draw_rcs_jet(r, xf, n_tl["pos"], n_tl["normal"], jet_len, 0.095, rcs_col)
 			_draw_rcs_jet(r, xf, n_br["pos"], n_br["normal"], jet_len, 0.095, rcs_col)
 
-	# Vertical RCS thrusters: ascend fires from both bottom faces; descend from both top faces
+	# Vertical RCS thrusters: flush ring on chassis plane, exhaust shoots strictly UP / DOWN
 	var vert_mag := absf(_vertical_val)
 	if vert_mag > 0.04:
-		var v_len := 0.48 * vert_mag * flicker
+		var v_len := 0.52 * vert_mag * flicker
 		if _vertical_val > 0.0:
 			var n_bl := _face_nozzle(l_tip, l_left, l_bot, 0.28, 0.36, 0.36, l_center)
 			var n_br := _face_nozzle(l_tip, l_bot, l_right, 0.28, 0.36, 0.36, l_center)
-			_draw_rcs_jet(r, xf, n_bl["pos"], n_bl["normal"], v_len, 0.085, rcs_col)
-			_draw_rcs_jet(r, xf, n_br["pos"], n_br["normal"], v_len, 0.085, rcs_col)
+			_draw_rcs_jet(r, xf, n_bl["pos"], n_bl["normal"], v_len, 0.085, rcs_col, Vector3(0.0, -1.0, 0.0))
+			_draw_rcs_jet(r, xf, n_br["pos"], n_br["normal"], v_len, 0.085, rcs_col, Vector3(0.0, -1.0, 0.0))
 		else:
 			var n_tl := _face_nozzle(l_tip, l_top, l_left, 0.28, 0.36, 0.36, l_center)
 			var n_tr := _face_nozzle(l_tip, l_right, l_top, 0.28, 0.36, 0.36, l_center)
-			_draw_rcs_jet(r, xf, n_tl["pos"], n_tl["normal"], v_len, 0.085, rcs_col)
-			_draw_rcs_jet(r, xf, n_tr["pos"], n_tr["normal"], v_len, 0.085, rcs_col)
+			_draw_rcs_jet(r, xf, n_tl["pos"], n_tl["normal"], v_len, 0.085, rcs_col, Vector3(0.0, 1.0, 0.0))
+			_draw_rcs_jet(r, xf, n_tr["pos"], n_tr["normal"], v_len, 0.085, rcs_col, Vector3(0.0, 1.0, 0.0))
 
-	# Strafe RCS thrusters: move right fires left panel outward; move left fires right panel outward
+	# Strafe RCS thrusters: flush ring on chassis plane, exhaust shoots strictly LEFT / RIGHT
 	var strafe_mag := absf(_strafe_val)
 	if strafe_mag > 0.04:
-		var s_len := 0.50 * strafe_mag * flicker
+		var s_len := 0.62 * strafe_mag * flicker
 		if _strafe_val > 0.0:
 			var n_l := _face_nozzle(l_tip, l_top, l_left, 0.22, 0.14, 0.64, l_center)
-			_draw_rcs_jet(r, xf, n_l["pos"], n_l["normal"], s_len, 0.085, rcs_col)
+			_draw_rcs_jet(r, xf, n_l["pos"], n_l["normal"], s_len, 0.085, rcs_col, Vector3(-1.0, 0.0, 0.0))
 		else:
 			var n_r := _face_nozzle(l_tip, l_right, l_top, 0.22, 0.64, 0.14, l_center)
-			_draw_rcs_jet(r, xf, n_r["pos"], n_r["normal"], s_len, 0.085, rcs_col)
+			_draw_rcs_jet(r, xf, n_r["pos"], n_r["normal"], s_len, 0.085, rcs_col, Vector3(1.0, 0.0, 0.0))
 
 ## Computes an exact flush nozzle position and outward normal on triangle (a, b, c).
 func _face_nozzle(a: Vector3, b: Vector3, c: Vector3, wa: float, wb: float, wc: float, hull_center: Vector3) -> Dictionary:
@@ -372,28 +414,33 @@ func _draw_rcs_jet(
 	r: VectorscopeRenderer,
 	xf: Transform3D,
 	local_origin: Vector3,
-	local_dir: Vector3,
+	face_normal: Vector3,
 	length: float,
 	radius: float,
-	color: Color
+	color: Color,
+	exhaust_dir: Vector3 = Vector3.ZERO
 ) -> void:
-	var dir_n := local_dir.normalized()
+	var fn := face_normal.normalized()
+	var dir_n := fn if exhaust_dir.length_squared() < 0.001 else exhaust_dir.normalized()
 	var ref_up := Vector3.UP if absf(dir_n.dot(Vector3.UP)) < 0.9 else Vector3.FORWARD
 	var side_a := dir_n.cross(ref_up).normalized()
 	var side_b := dir_n.cross(side_a).normalized()
 
-	# Flush circular nozzle ring where the thruster intersects the hull face
+	# Flush nozzle ring lying directly on the chassis face plane
+	var fn_up := Vector3.UP if absf(fn.dot(Vector3.UP)) < 0.9 else Vector3.FORWARD
+	var fn_a := fn.cross(fn_up).normalized()
+	var fn_b := fn.cross(fn_a).normalized()
 	var ring_pts := PackedVector3Array()
 	var ring_cols := PackedColorArray()
 	var ring_segs := 16
 	for i in range(ring_segs):
 		var ang: float = TAU * float(i) / float(ring_segs)
-		var offset: Vector3 = (side_a * cos(ang) + side_b * sin(ang)) * radius
+		var offset: Vector3 = (fn_a * cos(ang) + fn_b * sin(ang)) * radius
 		ring_pts.append(xf * (local_origin + offset))
 		ring_cols.append(color)
 	r.add_polyline_3d(ring_pts, ring_cols, true, 0.65, 0.0, 0.55, 0.0, 1.0, 0.0, Transform3D.IDENTITY, true)
 
-	# 3 narrowing rings along the RCS cone
+	# 3 narrowing exhaust rings marching strictly along the true thrust direction
 	for k in range(1, 4):
 		var t: float = float(k) / 4.0
 		var r_k: float = radius * (1.0 - t)
@@ -442,11 +489,11 @@ func _setup_input_map() -> void:
 	_ensure_key_action("move_right", [KEY_D])
 	_ensure_joy_axis("move_right", JOY_AXIS_LEFT_X, 1.0)
 
-	_ensure_key_action("move_up", [KEY_SPACE])
-	_ensure_joy_axis("move_up", JOY_AXIS_TRIGGER_RIGHT, 1.0)
+	_ensure_key_action("move_up", [KEY_E])
+	_ensure_joy_button("move_up", JOY_BUTTON_Y)
 
-	_ensure_key_action("move_down", [KEY_SHIFT, KEY_CTRL, KEY_C])
-	_ensure_joy_axis("move_down", JOY_AXIS_TRIGGER_LEFT, 1.0)
+	_ensure_key_action("move_down", [KEY_Q])
+	_ensure_joy_button("move_down", JOY_BUTTON_B)
 
 	_ensure_key_action("turn_left", [KEY_LEFT])
 	_ensure_joy_axis("turn_left", JOY_AXIS_RIGHT_X, -1.0)
@@ -460,17 +507,21 @@ func _setup_input_map() -> void:
 	_ensure_key_action("pitch_down", [KEY_DOWN])
 	_ensure_joy_axis("pitch_down", JOY_AXIS_RIGHT_Y, 1.0)
 
-	_ensure_key_action("roll_left", [KEY_Q])
+	_ensure_key_action("roll_left", [KEY_Z])
 	_ensure_joy_button("roll_left", JOY_BUTTON_LEFT_SHOULDER)
 
-	_ensure_key_action("roll_right", [KEY_E])
+	_ensure_key_action("roll_right", [KEY_C])
 	_ensure_joy_button("roll_right", JOY_BUTTON_RIGHT_SHOULDER)
 
-	_ensure_key_action("brake", [KEY_X])
-	_ensure_joy_button("brake", JOY_BUTTON_B)
+	_ensure_key_action("brake", [KEY_SHIFT])
+	_ensure_joy_axis("brake", JOY_AXIS_TRIGGER_LEFT, 1.0)
 
-	_ensure_key_action("boost", [KEY_F])
+	_ensure_key_action("jump", [KEY_V])
+	_ensure_joy_button("jump", JOY_BUTTON_X)
+
+	_ensure_key_action("boost", [KEY_SPACE])
 	_ensure_joy_button("boost", JOY_BUTTON_A)
+	_ensure_joy_axis("boost", JOY_AXIS_TRIGGER_RIGHT, 1.0)
 
 func _ensure_key_action(action: StringName, keys: Array) -> void:
 	if not InputMap.has_action(action):

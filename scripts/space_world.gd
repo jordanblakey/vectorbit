@@ -48,11 +48,22 @@ var _gate_pulses: Array[Dictionary] = []
 var _banner_text: String = ""
 var _banner_timer: float = 0.0
 var _banner_duration: float = 2.8
+var _banner_queue: Array[Dictionary] = []
+var _bgm_player: AudioStreamPlayer
+var _bgm_muted: bool = false
 
-func _show_vector_banner(text: String, duration: float = 2.8) -> void:
+func _show_vector_banner(text: String, duration: float = 2.8, clear_queue: bool = true) -> void:
+	if clear_queue:
+		_banner_queue.clear()
 	_banner_text = text
 	_banner_duration = maxf(duration, 0.8)
 	_banner_timer = _banner_duration
+
+func _queue_vector_banner(text: String, duration: float = 2.8) -> void:
+	if _banner_timer <= 0.0 and _banner_text.is_empty():
+		_show_vector_banner(text, duration, false)
+	else:
+		_banner_queue.append({"text": text, "duration": duration})
 
 func _draw_vector_banner(vp_size: Vector2, scale_factor: float) -> void:
 	if _banner_timer <= 0.0 or _banner_text.is_empty():
@@ -85,23 +96,28 @@ func _ready() -> void:
 	_init_stars()
 	_init_landmarks()
 	_setup_persistence_buffers()
+	_setup_bgm()
 	_configure_shaders()
 	_apply_palette()
-	_show_vector_banner("VECTORBIT", 4.1)
+	_show_vector_banner("VECTORBIT", 3.6)
+	_queue_vector_banner("FLY THROUGH GATES", 3.8)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_TAB:
+		var pk: Key = event.physical_keycode
+		if pk == KEY_TAB:
 			_palette_idx = (_palette_idx + 1) % _palettes.size()
 			_active_palette = _palettes[_palette_idx]
 			_apply_palette()
-		elif event.keycode == KEY_R:
+		elif pk == KEY_R:
 			if _is_paused:
 				_set_paused(false)
 			reset_course()
-		elif event.keycode == KEY_P:
+		elif pk == KEY_P:
 			_set_paused(not _is_paused)
-		elif event.keycode == KEY_ESCAPE and not (_ship and _ship.is_mouse_captured()):
+		elif pk == KEY_M:
+			_toggle_mute()
+		elif pk == KEY_ESCAPE and not (_ship and _ship.is_mouse_captured()):
 			_set_paused(not _is_paused)
 	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
 		_set_paused(not _is_paused)
@@ -114,6 +130,7 @@ func _set_paused(paused: bool) -> void:
 		return
 	_is_paused = paused
 	get_tree().paused = paused
+	Engine.time_scale = 0.0 if paused else 1.0
 	if _ship:
 		_ship.set("block_mouse_capture", paused)
 		if paused and _ship.has_method("release_mouse"):
@@ -123,6 +140,27 @@ func _set_paused(paused: bool) -> void:
 			_pause_start_usec = Time.get_ticks_usec()
 		else:
 			_run_start_usec += Time.get_ticks_usec() - _pause_start_usec
+	if _bgm_player:
+		_bgm_player.volume_db = -15.0 if paused else -8.0
+
+func _setup_bgm() -> void:
+	var stream: AudioStream = load("res://assets/music/vectorbit_zero_g.ogg")
+	if not stream:
+		return
+	if stream is AudioStreamOggVorbis:
+		(stream as AudioStreamOggVorbis).loop = true
+	_bgm_player = AudioStreamPlayer.new()
+	_bgm_player.name = "BGMPlayer"
+	_bgm_player.stream = stream
+	_bgm_player.volume_db = -8.0
+	_bgm_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_bgm_player)
+	_bgm_player.play()
+
+func _toggle_mute() -> void:
+	_bgm_muted = not _bgm_muted
+	if _bgm_player:
+		_bgm_player.stream_paused = _bgm_muted
 
 func reset_course() -> void:
 	_reset_gates_only()
@@ -133,6 +171,8 @@ func reset_course() -> void:
 		_ship.set("_roll_velocity", 0.0)
 		_ship.set("_boost_timer", 0.0)
 		_ship.set("_boost_cooldown_timer", 0.0)
+		_ship.set("_jump_timer", 0.0)
+		_ship.set("_jump_cooldown_timer", 0.0)
 		_prev_ship_pos = Vector3.ZERO
 		_has_prev_ship_pos = true
 	_show_vector_banner("GATES RESET", 3.7)
@@ -371,6 +411,11 @@ func _process(delta: float) -> void:
 
 	if _banner_timer > 0.0:
 		_banner_timer = maxf(0.0, _banner_timer - delta)
+		if _banner_timer <= 0.0:
+			_banner_text = ""
+			if not _banner_queue.is_empty():
+				var nxt: Dictionary = _banner_queue.pop_front()
+				_show_vector_banner(nxt["text"], float(nxt["duration"]), false)
 
 	_renderer.begin_camera_frame(vp_size, cam_xform, fov, 0.6, 360.0, _time, scale_factor)
 
@@ -623,14 +668,37 @@ func _draw_starfield() -> void:
 	var ship_pos := _ship.global_position
 	var col_base := _active_palette.text
 	col_base.a = 0.72
+	var streak := 0.0
+	var jump_dir := -_ship.transform.basis.z
+	if _ship.has_method("get_jump_streak"):
+		streak = float(_ship.get_jump_streak())
+	if streak > 0.01 and _ship.has_method("get_jump_dir"):
+		jump_dir = _ship.get_jump_dir()
+
+	var tail_col := _active_palette.secondary
+	tail_col.a = 0.12
+
 	for i in range(_stars.size()):
 		var p := ship_pos + _stars[i]
 		var s := _star_sizes[i]
-		_renderer.add_segment_3d(
-			p + Vector3(-s, 0.0, 0.0),
-			p + Vector3(s, 0.0, 0.0),
-			col_base, col_base, 0.55, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.65
-		)
+		if streak > 0.005:
+			# Every star stretches strictly along the jump axis following the acceleration curve,
+			# reaching all the way from the vanishing point ahead to off the edge of the screen behind.
+			var far_len := streak * 520.0
+			var near_len := streak * 520.0
+			var far_p := p + jump_dir * far_len
+			var near_p := p - jump_dir * near_len
+			var head_col := Color(_active_palette.text.r, _active_palette.text.g, _active_palette.text.b, lerpf(0.72, 1.0, streak))
+			_renderer.add_segment_3d(
+				far_p, near_p,
+				tail_col, head_col, lerpf(0.55, 1.25, streak), 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0
+			)
+		else:
+			_renderer.add_segment_3d(
+				p + Vector3(-s, 0.0, 0.0),
+				p + Vector3(s, 0.0, 0.0),
+				col_base, col_base, 0.55, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.65
+			)
 
 func _draw_landmarks() -> void:
 	for lm in _landmarks:

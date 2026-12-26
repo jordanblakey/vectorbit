@@ -31,10 +31,11 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_F1 or event.keycode == KEY_QUOTELEFT:
+		var pk: Key = event.physical_keycode
+		if pk == KEY_F1 or pk == KEY_QUOTELEFT:
 			_set_open(not _is_open)
 			get_viewport().set_input_as_handled()
-		elif event.keycode == KEY_TAB and _is_open:
+		elif pk == KEY_TAB and _is_open:
 			# Keep UI synced if user switches palettes with Tab while panel is open
 			call_deferred("_sync_from_world")
 
@@ -201,6 +202,9 @@ func _build_ui() -> void:
 	_add_header(vbox, "FLIGHT TUNING", mono_font, 11)
 	_add_slider(vbox, "brake_damping", "Braking Power", 0.2, 6.0, 0.05, mono_font)
 	_add_slider(vbox, "roll_damping", "Roll Damping", 0.0, 8.0, 0.1, mono_font)
+	_add_slider(vbox, "jump_distance", "Jump Distance", 40.0, 500.0, 10.0, mono_font)
+	_add_slider(vbox, "jump_duration", "Jump Duration", 0.2, 2.5, 0.05, mono_font)
+	_add_slider(vbox, "jump_exponent", "Jump Exponent", 2.0, 24.0, 0.5, mono_font)
 
 	# Action buttons
 	_add_divider(vbox)
@@ -358,6 +362,9 @@ func _sync_from_world() -> void:
 	if _ship:
 		_set_slider_val("brake_damping", float(_ship.get("brake_damping")))
 		_set_slider_val("roll_damping", float(_ship.get("roll_damping")))
+		_set_slider_val("jump_distance", float(_ship.get("jump_distance")))
+		_set_slider_val("jump_duration", float(_ship.get("jump_duration")))
+		_set_slider_val("jump_exponent", float(_ship.get("jump_exponent")))
 
 	_syncing = false
 
@@ -407,6 +414,12 @@ func _on_slider_changed(key: String, v: float) -> void:
 			if _ship: _ship.set("brake_damping", v)
 		"roll_damping":
 			if _ship: _ship.set("roll_damping", v)
+		"jump_distance":
+			if _ship: _ship.set("jump_distance", v)
+		"jump_duration":
+			if _ship: _ship.set("jump_duration", v)
+		"jump_exponent":
+			if _ship: _ship.set("jump_exponent", v)
 		"bloom_lift", "aberration", "grain_strength", "scanline_strength", "vignette_strength":
 			if cm: cm.set_shader_parameter(key, v)
 

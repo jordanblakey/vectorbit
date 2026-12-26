@@ -51,15 +51,15 @@ func _ready() -> void:
 		_controls_label.add_theme_font_override("font", mono_font)
 	_controls_label.add_theme_font_size_override("font_size", 12)
 	_controls_label.text = "\n".join([
-		"GAMEPAD (TWIN-STICK 6DOF)",
-		"  L-STICK: THRUST / STRAFE",
-		"  R-STICK: PITCH / YAW",
-		"  RT / LT: UP / DOWN | RB / LB: ROLL | A: BOOST | B: BRAKE | START: PAUSE",
+		"GAMEPAD (6DOF)",
+		"  RT / LT: BOOST / BRAKE | LB / RB: ROLL",
+		"  L-STICK: THRUST / STRAFE | R-STICK: PITCH / YAW",
+		"  Y / B: UP / DOWN | X: JUMP | START: PAUSE",
 		"",
 		"KEYBOARD + MOUSE",
-		"  WASD: THRUST / STRAFE | SPACE/SHIFT: UP/DOWN",
-		"  ARROWS OR MOUSE: PITCH / YAW | Q/E: ROLL | F: BOOST | X: BRAKE",
-		"  P: PAUSE | R: RESET COURSE | TAB: CYCLE PALETTE",
+		"  WASD: THRUST / STRAFE | E/Q: UP/DOWN | Z/C: ROLL",
+		"  ARROWS OR MOUSE: PITCH / YAW | SPACE: BOOST | SHIFT: BRAKE | V: JUMP",
+		"  P: PAUSE | M: MUTE | R: RESET COURSE | TAB: CYCLE PALETTE",
 	])
 	top_left.add_child(_controls_label)
 
