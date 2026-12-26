@@ -20,9 +20,8 @@ func _ready() -> void:
 		_world = get_node_or_null(world_path)
 
 	var mono_font: Font = load("res://assets/fonts/ShareTechMono-Regular.ttf")
-	var light_font: Font = load("res://assets/fonts/Jura-Light.ttf")
 	var banner_font := FontVariation.new()
-	banner_font.base_font = light_font
+	banner_font.base_font = mono_font
 	banner_font.spacing_glyph = 6
 
 	var margin := MarginContainer.new()
@@ -41,9 +40,9 @@ func _ready() -> void:
 	margin.add_child(top_left)
 
 	_stats_label = Label.new()
-	if light_font:
-		_stats_label.add_theme_font_override("font", light_font)
-	_stats_label.add_theme_font_size_override("font_size", 15)
+	if mono_font:
+		_stats_label.add_theme_font_override("font", mono_font)
+	_stats_label.add_theme_font_size_override("font_size", 14)
 	top_left.add_child(_stats_label)
 
 	_controls_label = Label.new()

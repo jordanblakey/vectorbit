@@ -446,6 +446,7 @@ func _process(delta: float) -> void:
 	_draw_gates()
 	_draw_landmarks()
 	_ship.draw_vectorscope(_renderer, _active_palette, _time)
+	_draw_waypoint_indicator(vp_size, cam_xform, fov, scale_factor)
 	if _is_paused:
 		var p_col := _active_palette.text
 		p_col.a = 0.95
@@ -483,6 +484,71 @@ func _process(delta: float) -> void:
 		_persist_was_active = false
 		if _beam_display and _beam_vp:
 			_beam_display.texture = _beam_vp.get_texture()
+
+func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg: float, scale_factor: float) -> void:
+	if _next_gate_idx >= _gates.size():
+		return
+	var target_pos: Vector3 = _gates[_next_gate_idx]["pos"]
+	var dist := _ship.global_position.distance_to(target_pos)
+	var cam_local: Vector3 = cam_xform.affine_inverse() * target_pos
+	var z_fwd: float = -cam_local.z
+	var center := vp_size * 0.5
+	var focal_px := (vp_size.y * 0.5) / maxf(tan(deg_to_rad(fov_deg * 0.5)), 0.001)
+	var margin := 52.0 * scale_factor
+
+	var dir_2d := Vector2(cam_local.x, -cam_local.y)
+	var is_on_screen := false
+	if z_fwd > 0.2:
+		var sx := center.x + (cam_local.x / z_fwd) * focal_px
+		var sy := center.y - (cam_local.y / z_fwd) * focal_px
+		if sx >= margin and sx <= vp_size.x - margin and sy >= margin and sy <= vp_size.y - margin:
+			is_on_screen = true
+		dir_2d = Vector2(sx - center.x, sy - center.y)
+
+	if is_on_screen:
+		return
+
+	if dir_2d.length_squared() < 0.001:
+		dir_2d = Vector2.UP
+	dir_2d = dir_2d.normalized()
+
+	# Intersect ray from screen center with padded rectangular screen border
+	var half_w := maxf(center.x - margin, 10.0)
+	var half_h := maxf(center.y - margin, 10.0)
+	var tx := half_w / maxf(absf(dir_2d.x), 0.0001)
+	var ty := half_h / maxf(absf(dir_2d.y), 0.0001)
+	var edge_pt := center + dir_2d * minf(tx, ty)
+
+	var perp := Vector2(-dir_2d.y, dir_2d.x)
+	var pulse := 0.85 + 0.15 * sin(_time * 6.0)
+	var col := _active_palette.quaternary
+	col.a = pulse
+
+	# Minimalist open vector chevron ('V') pointing toward the offscreen gate
+	var sz := 14.0 * scale_factor
+	var tip := edge_pt + dir_2d * (sz * 0.9)
+	var wing_l := edge_pt - dir_2d * (sz * 0.55) + perp * (sz * 0.72)
+	var wing_r := edge_pt - dir_2d * (sz * 0.55) - perp * (sz * 0.72)
+
+	_renderer.add_segment_2d(tip, wing_l, col, 1.05)
+	_renderer.add_segment_2d(tip, wing_r, col, 1.05)
+
+	# Distance readout tucked slightly inward from the chevron
+	var label_pt := edge_pt - dir_2d * (28.0 * scale_factor)
+	var lbl_col := _active_palette.text
+	lbl_col.a = 0.85 * pulse
+	VectorscopeFont.draw_text_centered(
+		_renderer,
+		"%dM" % int(round(dist)),
+		label_pt,
+		11.0 * scale_factor,
+		0.62,
+		0.22,
+		lbl_col,
+		0.72,
+		1.0,
+		0.0
+	)
 
 func _init_stars() -> void:
 	var rng := RandomNumberGenerator.new()

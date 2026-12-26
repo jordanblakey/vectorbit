@@ -57,7 +57,7 @@ func _set_open(open: bool) -> void:
 
 func _build_ui() -> void:
 	var mono_font: Font = load("res://assets/fonts/ShareTechMono-Regular.ttf")
-	var title_font: Font = load("res://assets/fonts/Jura-Light.ttf")
+	var title_font: Font = mono_font
 
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)

@@ -1,4 +1,4 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scripts/space_world.gd" id="1_world"]
 [ext_resource type="Script" path="res://scripts/ship.gd" id="2_ship"]
@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://scripts/vectorscope/vectorscope_renderer.gd" id="4_renderer"]
 [ext_resource type="Shader" path="res://shaders/crt_post.gdshader" id="5_crt"]
 [ext_resource type="Script" path="res://scripts/debug_panel.gd" id="6_debug"]
+[ext_resource type="Script" path="res://scripts/debug_fps.gd" id="7_fps"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_crt"]
 shader = ExtResource("5_crt")
@@ -73,3 +74,8 @@ layer = 3
 script = ExtResource("6_debug")
 world_path = NodePath("..")
 ship_path = NodePath("../Ship")
+
+[node name="DebugFps" type="CanvasLayer" parent="."]
+layer = 3
+script = ExtResource("7_fps")
+world_path = NodePath("..")
