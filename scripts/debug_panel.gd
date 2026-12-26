@@ -47,7 +47,7 @@ func _set_open(open: bool) -> void:
 	if _panel:
 		_panel.visible = open
 	if _toggle_btn:
-		_toggle_btn.text = "CLOSE (F1)" if open else "TWEAK (F1)"
+		_toggle_btn.text = "CLOSE (~)" if open else "DEBUG (~)"
 	if _ship:
 		_ship.set("block_mouse_capture", open)
 		if open and _ship.has_method("release_mouse"):
@@ -66,7 +66,7 @@ func _build_ui() -> void:
 
 	# Compact pure-vector toggle button in top-right corner
 	_toggle_btn = Button.new()
-	_toggle_btn.text = "TWEAK (F1)"
+	_toggle_btn.text = "DEBUG (~)"
 	_toggle_btn.anchor_left = 1.0
 	_toggle_btn.anchor_right = 1.0
 	_toggle_btn.offset_left = -124
@@ -81,7 +81,7 @@ func _build_ui() -> void:
 	_toggle_btn.pressed.connect(func() -> void: _set_open(not _is_open))
 	root.add_child(_toggle_btn)
 
-	# Right-docked scrollable panel
+	# Right-docked scrollable panel (clears bottom-right FPS sparkline cleanly)
 	_panel = PanelContainer.new()
 	_panel.anchor_left = 1.0
 	_panel.anchor_right = 1.0
@@ -90,7 +90,7 @@ func _build_ui() -> void:
 	_panel.offset_left = -316
 	_panel.offset_right = -16
 	_panel.offset_top = 50
-	_panel.offset_bottom = -16
+	_panel.offset_bottom = -82
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.05, 0.065, 0.085, 0.90)
@@ -111,10 +111,15 @@ func _build_ui() -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	margin.add_child(scroll)
 
+	var inner_pad := MarginContainer.new()
+	inner_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inner_pad.add_theme_constant_override("margin_right", 10)
+	scroll.add_child(inner_pad)
+
 	var vbox := VBoxContainer.new()
 	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_theme_constant_override("separation", 6)
-	scroll.add_child(vbox)
+	inner_pad.add_child(vbox)
 
 	_add_header(vbox, "VECTORSCOPE CONTROLS", title_font, 14)
 
@@ -213,6 +218,10 @@ func _build_ui() -> void:
 	_add_slider(vbox, "star_intensity", "Star Intensity", 0.2, 2.2, 0.05, mono_font)
 	_add_slider(vbox, "star_variance", "Star Variance", 0.0, 1.0, 0.05, mono_font)
 	_add_slider(vbox, "star_color_variance", "Star Color Variance", 0.0, 1.0, 0.05, mono_font)
+	_add_slider(vbox, "extra_landmarks", "Stress Objects", 0.0, 120.0, 5.0, mono_font)
+	_add_slider(vbox, "extra_icosahedrons", "CPU Icosahedrons", 0.0, 3000.0, 50.0, mono_font)
+	_add_slider(vbox, "gpu_instanced_icos", "GPU Instanced Icos", 0.0, 3000.0, 50.0, mono_font)
+	_add_slider(vbox, "gpu_mesh_tris", "GPU Single Mesh Tris", 0.0, 100000.0, 2000.0, mono_font)
 
 	# Action buttons
 	_add_divider(vbox)
@@ -310,6 +319,7 @@ func _add_slider(parent: Node, key: String, label_text: String, min_v: float, ma
 	slider.min_value = min_v
 	slider.max_value = max_v
 	slider.step = step
+	slider.scrollable = false
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.value_changed.connect(func(v: float) -> void: _on_slider_changed(key, v))
 	parent.add_child(slider)
@@ -379,6 +389,10 @@ func _sync_from_world() -> void:
 		_set_slider_val("star_intensity", float(_world.get("star_intensity")))
 		_set_slider_val("star_variance", float(_world.get("star_variance")))
 		_set_slider_val("star_color_variance", float(_world.get("star_color_variance")))
+		_set_slider_val("extra_landmarks", float(_world.get("extra_landmarks")))
+		_set_slider_val("extra_icosahedrons", float(_world.get("extra_icosahedrons")))
+		_set_slider_val("gpu_instanced_icos", float(_world.get("gpu_instanced_icos")))
+		_set_slider_val("gpu_mesh_tris", float(_world.get("gpu_mesh_tris")))
 
 	_syncing = false
 
@@ -442,6 +456,14 @@ func _on_slider_changed(key: String, v: float) -> void:
 			_world.set("star_variance", v)
 		"star_color_variance":
 			_world.set("star_color_variance", v)
+		"extra_landmarks":
+			if _world.has_method("set_extra_landmarks"): _world.set_extra_landmarks(int(v))
+		"extra_icosahedrons":
+			if _world.has_method("set_extra_icosahedrons"): _world.set_extra_icosahedrons(int(v))
+		"gpu_instanced_icos":
+			if _world.has_method("set_gpu_instanced_icos"): _world.set_gpu_instanced_icos(int(v))
+		"gpu_mesh_tris":
+			if _world.has_method("set_gpu_mesh_tris"): _world.set_gpu_mesh_tris(int(v))
 		"bloom_lift", "aberration", "grain_strength", "scanline_strength", "vignette_strength":
 			if cm: cm.set_shader_parameter(key, v)
 

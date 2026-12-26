@@ -11,12 +11,19 @@ extends Node3D
 @export_range(0.0, 1.0, 0.05) var star_variance: float = 0.6
 @export_range(0.0, 1.0, 0.05) var star_color_variance: float = 0.4
 @export_range(0.0, 0.96, 0.01) var persistence: float = 0.0
+@export_range(0, 120, 1) var extra_landmarks: int = 0
+@export_range(0, 3000, 10) var extra_icosahedrons: int = 0
+@export_range(0, 3000, 50) var gpu_instanced_icos: int = 0
+@export_range(0, 100000, 2000) var gpu_mesh_tris: int = 0
 
 @onready var _ship: Node3D = $Ship
 @onready var _bg_rect: ColorRect = $BackgroundLayer/Background
 @onready var _beam_vp: SubViewport = $BeamViewport
 @onready var _renderer: VectorscopeRenderer = $BeamViewport/VectorscopeRenderer
 @onready var _beam_display: TextureRect = $VectorscopeLayer/BeamDisplay
+@onready var _gpu_vp: SubViewport = $GpuViewport
+@onready var _gpu_cam: Camera3D = $GpuViewport/GpuCamera
+@onready var _gpu_display: TextureRect = $GpuLayer/GpuDisplay
 @onready var _crt_overlay: ColorRect = $CRTLayer/CRTOverlay
 @onready var _hud: CanvasLayer = $HUD
 
@@ -32,11 +39,18 @@ var _palettes: Array[VectorscopePalette] = []
 var _palette_idx: int = 0
 var _active_palette: VectorscopePalette
 var _time: float = 0.0
+var _warp_scroll: float = 0.0
 var _stars: Array[Vector3] = []
 var _star_sizes: Array[float] = []
 var _star_seeds: Array[float] = []
 var _star_color_seeds: Array[float] = []
 var _landmarks: Array[Dictionary] = []
+var _stress_landmarks: Array[Dictionary] = []
+var _stress_icosahedrons: Array[Dictionary] = []
+var _gpu_ico_mmi: MultiMeshInstance3D
+var _gpu_single_mesh_inst: MeshInstance3D
+var _gpu_line_mat: ShaderMaterial
+var _gpu_beam_mat: ShaderMaterial
 var _gates: Array[Dictionary] = []
 var _next_gate_idx: int = 0
 var _course_reset_timer: float = -1.0
@@ -56,7 +70,9 @@ var _banner_duration: float = 2.8
 var _banner_queue: Array[Dictionary] = []
 var _bgm_player: AudioStreamPlayer
 var _bgm_muted: bool = false
+var _sfx_muted: bool = false
 var _bgm_track_idx: int = 0
+var _sfx: VectorSFX
 const BGM_TRACKS := [
 	{"name": "ZERO-G", "path": "res://assets/music/vectorbit_zero_g.ogg"},
 	{"name": "HYPERSPACE RUN", "path": "res://assets/music/hyperspace_run.ogg"},
@@ -107,7 +123,9 @@ func _ready() -> void:
 	_init_stars()
 	_init_landmarks()
 	_setup_persistence_buffers()
+	_setup_gpu_benchmark()
 	_setup_bgm()
+	_setup_sfx()
 	_configure_shaders()
 	_apply_palette()
 	_show_vector_banner("VECTORBIT", 3.6)
@@ -120,6 +138,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_palette_idx = (_palette_idx + 1) % _palettes.size()
 			_active_palette = _palettes[_palette_idx]
 			_apply_palette()
+			if _sfx:
+				_sfx.play("palette_cycle", -11.0)
 		elif pk == KEY_R:
 			if _is_paused:
 				_set_paused(false)
@@ -138,6 +158,29 @@ func _unhandled_input(event: InputEvent) -> void:
 func is_paused() -> bool:
 	return _is_paused
 
+func resume_game() -> void:
+	_set_paused(false)
+
+func is_music_enabled() -> bool:
+	return not _bgm_muted
+
+func set_music_enabled(enabled: bool) -> void:
+	_bgm_muted = not enabled
+	if _bgm_player:
+		_bgm_player.stream_paused = _bgm_muted
+
+func is_sfx_enabled() -> bool:
+	return not _sfx_muted
+
+func set_sfx_enabled(enabled: bool) -> void:
+	_sfx_muted = not enabled
+	if _sfx:
+		_sfx.muted = _sfx_muted
+
+func play_sfx(id: String, volume_db: float = -10.0) -> void:
+	if _sfx:
+		_sfx.play(id, volume_db)
+
 func _set_paused(paused: bool) -> void:
 	if _is_paused == paused:
 		return
@@ -155,6 +198,18 @@ func _set_paused(paused: bool) -> void:
 			_run_start_usec += Time.get_ticks_usec() - _pause_start_usec
 	if _bgm_player:
 		_bgm_player.volume_db = -15.0 if paused else -8.0
+	if _sfx:
+		_sfx.play("pause_on" if paused else "pause_off", -10.0)
+
+func _setup_sfx() -> void:
+	_sfx = VectorSFX.new()
+	_sfx.name = "VectorSFX"
+	_sfx.muted = _sfx_muted
+	add_child(_sfx)
+	if _ship and _ship.has_method("set_sfx"):
+		_ship.set_sfx(_sfx)
+	if _ship and _ship.has_method("set_world"):
+		_ship.set_world(self)
 
 func _setup_bgm() -> void:
 	_bgm_player = AudioStreamPlayer.new()
@@ -185,9 +240,9 @@ func _next_track(announce: bool = true) -> void:
 	_play_track(_bgm_track_idx + 1, announce)
 
 func _toggle_mute() -> void:
-	_bgm_muted = not _bgm_muted
-	if _bgm_player:
-		_bgm_player.stream_paused = _bgm_muted
+	var any_on := (not _bgm_muted) or (not _sfx_muted)
+	set_music_enabled(not any_on)
+	set_sfx_enabled(not any_on)
 
 func reset_course() -> void:
 	_reset_gates_only()
@@ -197,12 +252,19 @@ func reset_course() -> void:
 		_ship.set("velocity", Vector3.ZERO)
 		_ship.set("_roll_velocity", 0.0)
 		_ship.set("_boost_timer", 0.0)
+		_ship.set("_boost_strength", 0.0)
 		_ship.set("_boost_cooldown_timer", 0.0)
 		_ship.set("_jump_timer", 0.0)
+		_ship.set("_jump_arming", false)
+		_ship.set("_jump_arm_timer", 0.0)
+		_ship.set("_jump_holding", false)
+		_ship.set("_jump_hold_time", 0.0)
 		_ship.set("_jump_cooldown_timer", 0.0)
 		_prev_ship_pos = Vector3.ZERO
 		_has_prev_ship_pos = true
 	_show_vector_banner("GATES RESET", 3.7)
+	if _sfx:
+		_sfx.play("reset", -9.0)
 
 func _reset_gates_only() -> void:
 	_next_gate_idx = 0
@@ -241,6 +303,13 @@ func get_distance_to_next_gate() -> float:
 	if not _ship or _next_gate_idx >= _gates.size():
 		return -1.0
 	return _ship.global_position.distance_to(_gates[_next_gate_idx]["pos"])
+
+func get_aim_assist_targets() -> Array[Vector3]:
+	var targets: Array[Vector3] = []
+	if _next_gate_idx < _gates.size():
+		targets.append(_gates[_next_gate_idx]["pos"])
+	targets.append(FAR_CLUSTER_OFFSET)
+	return targets
 
 func get_palette_name() -> String:
 	return _active_palette.palette_name if _active_palette else ""
@@ -365,6 +434,8 @@ func _sync_viewport_sizes(vp_size_i: Vector2i) -> void:
 	_last_vp_size = vp_size_i
 	if _beam_vp:
 		_beam_vp.size = vp_size_i
+	if _gpu_vp:
+		_gpu_vp.size = vp_size_i
 	if _persist_vp_a:
 		_persist_vp_a.size = vp_size_i
 	if _persist_vp_b:
@@ -419,6 +490,11 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	if not _is_paused:
 		_time += delta
+		var cur_streak := float(_ship.get_jump_streak()) if (_ship and _ship.has_method("get_jump_streak")) else 0.0
+		if cur_streak > 0.01:
+			_warp_scroll += delta * lerpf(0.8, 7.5, cur_streak)
+		else:
+			_warp_scroll = 0.0
 	if not _renderer or not _ship or not _active_palette:
 		return
 
@@ -440,6 +516,30 @@ func _process(delta: float) -> void:
 	var cam: Camera3D = _ship.get_camera()
 	if cam:
 		fov = cam.fov
+
+	# Sync GPU benchmark viewport camera (only renders when either GPU slider > 0)
+	if _gpu_vp:
+		var gpu_active := gpu_instanced_icos > 0 or gpu_mesh_tris > 0
+		_gpu_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if gpu_active else SubViewport.UPDATE_DISABLED
+		if _gpu_display:
+			_gpu_display.visible = gpu_active
+		if _gpu_cam and gpu_active:
+			_gpu_cam.global_transform = cam_xform
+			_gpu_cam.fov = fov
+		if _gpu_beam_mat and gpu_instanced_icos > 0:
+			_gpu_beam_mat.set_shader_parameter("time_sec", _time)
+			_gpu_beam_mat.set_shader_parameter("res_scale", scale_factor)
+			_gpu_beam_mat.set_shader_parameter("base_line_width", _renderer.base_line_width)
+			_gpu_beam_mat.set_shader_parameter("occluded_brightness", _renderer.occluded_brightness)
+			_gpu_beam_mat.set_shader_parameter("occluded_alpha", _renderer.occluded_alpha)
+			var gpu_src_bm := _renderer.get_beam_material()
+			if gpu_src_bm:
+				_gpu_beam_mat.set_shader_parameter("core_intensity", gpu_src_bm.get_shader_parameter("core_intensity"))
+				_gpu_beam_mat.set_shader_parameter("halo_intensity", gpu_src_bm.get_shader_parameter("halo_intensity"))
+				_gpu_beam_mat.set_shader_parameter("core_sharpness", gpu_src_bm.get_shader_parameter("core_sharpness"))
+				_gpu_beam_mat.set_shader_parameter("halo_falloff", gpu_src_bm.get_shader_parameter("halo_falloff"))
+				_gpu_beam_mat.set_shader_parameter("hot_core_mix", gpu_src_bm.get_shader_parameter("hot_core_mix"))
+				_gpu_beam_mat.set_shader_parameter("flicker_amount", gpu_src_bm.get_shader_parameter("flicker_amount"))
 
 	if _banner_timer > 0.0:
 		_banner_timer = maxf(0.0, _banner_timer - delta)
@@ -495,10 +595,23 @@ func _process(delta: float) -> void:
 		if _beam_display and _beam_vp:
 			_beam_display.texture = _beam_vp.get_texture()
 
+const FAR_CLUSTER_OFFSET := Vector3(0.0, 0.0, -50000.0)
+
 func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg: float, scale_factor: float) -> void:
-	if _next_gate_idx >= _gates.size():
-		return
-	var target_pos: Vector3 = _gates[_next_gate_idx]["pos"]
+	if _next_gate_idx < _gates.size():
+		_draw_beacon_indicator(_gates[_next_gate_idx]["pos"], _active_palette.quaternary, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
+	# Also mark the 50 km test cluster so you can dial in headings across deep space
+	_draw_beacon_indicator(FAR_CLUSTER_OFFSET, _active_palette.accent, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
+
+func _draw_beacon_indicator(
+	target_pos: Vector3,
+	base_col: Color,
+	vp_size: Vector2,
+	cam_xform: Transform3D,
+	fov_deg: float,
+	scale_factor: float,
+	on_screen_dist_threshold: float = 10000.0
+) -> void:
 	var dist := _ship.global_position.distance_to(target_pos)
 	var cam_local: Vector3 = cam_xform.affine_inverse() * target_pos
 	var z_fwd: float = -cam_local.z
@@ -507,15 +620,47 @@ func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg:
 	var margin := 52.0 * scale_factor
 
 	var dir_2d := Vector2(cam_local.x, -cam_local.y)
+	var sx := center.x
+	var sy := center.y
 	var is_on_screen := false
 	if z_fwd > 0.2:
-		var sx := center.x + (cam_local.x / z_fwd) * focal_px
-		var sy := center.y - (cam_local.y / z_fwd) * focal_px
+		sx = center.x + (cam_local.x / z_fwd) * focal_px
+		sy = center.y - (cam_local.y / z_fwd) * focal_px
 		if sx >= margin and sx <= vp_size.x - margin and sy >= margin and sy <= vp_size.y - margin:
 			is_on_screen = true
 		dir_2d = Vector2(sx - center.x, sy - center.y)
 
+	var pulse := 0.85 + 0.15 * sin(_time * 6.0)
+	var col := base_col
+	col.a = pulse
+	var dist_text := ("%.1fKM" % (dist / 1000.0)) if dist >= 10000.0 else ("%dM" % int(round(dist)))
+
 	if is_on_screen:
+		if dist <= on_screen_dist_threshold:
+			return
+		# Far-range on-screen locator: open 'V' right above the distant target with distance readout
+		var target_pt := Vector2(sx, sy)
+		var sz := 11.0 * scale_factor
+		var tip := target_pt + Vector2(0.0, -6.0 * scale_factor)
+		var wing_l := tip + Vector2(-sz * 0.72, -sz * 0.95)
+		var wing_r := tip + Vector2(sz * 0.72, -sz * 0.95)
+		_renderer.add_segment_2d(tip, wing_l, col, 1.0)
+		_renderer.add_segment_2d(tip, wing_r, col, 1.0)
+
+		var lbl_col := _active_palette.text
+		lbl_col.a = 0.88 * pulse
+		VectorscopeFont.draw_text_centered(
+			_renderer,
+			dist_text,
+			tip + Vector2(0.0, -22.0 * scale_factor),
+			11.0 * scale_factor,
+			0.62,
+			0.22,
+			lbl_col,
+			0.72,
+			1.0,
+			0.0
+		)
 		return
 
 	if dir_2d.length_squared() < 0.001:
@@ -530,11 +675,8 @@ func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg:
 	var edge_pt := center + dir_2d * minf(tx, ty)
 
 	var perp := Vector2(-dir_2d.y, dir_2d.x)
-	var pulse := 0.85 + 0.15 * sin(_time * 6.0)
-	var col := _active_palette.quaternary
-	col.a = pulse
 
-	# Minimalist open vector chevron ('V') pointing toward the offscreen gate
+	# Minimalist open vector chevron ('V') pointing toward the offscreen target
 	var sz := 14.0 * scale_factor
 	var tip := edge_pt + dir_2d * (sz * 0.9)
 	var wing_l := edge_pt - dir_2d * (sz * 0.55) + perp * (sz * 0.72)
@@ -549,7 +691,7 @@ func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg:
 	lbl_col.a = 0.85 * pulse
 	VectorscopeFont.draw_text_centered(
 		_renderer,
-		"%dM" % int(round(dist)),
+		dist_text,
 		label_pt,
 		11.0 * scale_factor,
 		0.62,
@@ -563,6 +705,224 @@ func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg:
 func set_star_count(count: int) -> void:
 	star_count = clampi(count, 20, 3500)
 	_init_stars()
+
+func set_extra_landmarks(count: int) -> void:
+	extra_landmarks = clampi(count, 0, 120)
+	_init_stress_landmarks()
+
+func set_extra_icosahedrons(count: int) -> void:
+	extra_icosahedrons = clampi(count, 0, 3000)
+	_init_stress_icosahedrons()
+
+func set_gpu_instanced_icos(count: int) -> void:
+	gpu_instanced_icos = clampi(count, 0, 3000)
+	_rebuild_gpu_instanced_icos()
+
+func set_gpu_mesh_tris(tris: int) -> void:
+	gpu_mesh_tris = clampi(tris, 0, 100000)
+	_rebuild_gpu_single_mesh()
+
+func _setup_gpu_benchmark() -> void:
+	if not _gpu_vp:
+		return
+	var init_size := _get_target_vp_size()
+	_gpu_vp.size = init_size
+	_gpu_vp.use_hdr_2d = true
+	_gpu_vp.msaa_3d = Viewport.MSAA_4X
+	if _gpu_display:
+		_gpu_display.texture = _gpu_vp.get_texture()
+		_gpu_display.visible = false
+
+	_gpu_line_mat = ShaderMaterial.new()
+	_gpu_line_mat.shader = load("res://shaders/vectorscope_gpu_line.gdshader")
+	_gpu_line_mat.set_shader_parameter("intensity", 1.35)
+
+	_gpu_beam_mat = ShaderMaterial.new()
+	_gpu_beam_mat.shader = load("res://shaders/vectorscope_beam_3d.gdshader")
+
+	var huge_aabb := AABB(Vector3(-1000000.0, -1000000.0, -1000000.0), Vector3(2000000.0, 2000000.0, 2000000.0))
+	_gpu_ico_mmi = MultiMeshInstance3D.new()
+	_gpu_ico_mmi.name = "GpuInstancedIcos"
+	_gpu_ico_mmi.material_override = _gpu_beam_mat
+	_gpu_ico_mmi.custom_aabb = huge_aabb
+	_gpu_vp.add_child(_gpu_ico_mmi)
+
+	_gpu_single_mesh_inst = MeshInstance3D.new()
+	_gpu_single_mesh_inst.name = "GpuSingleMesh"
+	_gpu_single_mesh_inst.material_override = _gpu_line_mat
+	_gpu_single_mesh_inst.custom_aabb = huge_aabb
+	_gpu_single_mesh_inst.position = Vector3(0.0, 14.0, -75.0)
+	_gpu_vp.add_child(_gpu_single_mesh_inst)
+
+func _build_unit_ico_beam_mesh() -> ArrayMesh:
+	var topo := VectorscopeGeometry._get_ico_topo()
+	var v: Array[Vector3] = topo["verts"]
+	var f_normals: Array[Vector3] = topo["face_normals"]
+	var edges: Array[Vector2i] = topo["edges"]
+	var edge_faces: Array[Vector2i] = topo["edge_faces"]
+
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var tangents := PackedFloat32Array()
+	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
+	var indices := PackedInt32Array()
+
+	for ei in range(edges.size()):
+		var e: Vector2i = edges[ei]
+		var ef: Vector2i = edge_faces[ei]
+		var a: Vector3 = v[e.x]
+		var b: Vector3 = v[e.y]
+		var n0: Vector3 = f_normals[ef.x]
+		var n1: Vector3 = f_normals[ef.y]
+		# Pack n1 as exact raw floats (no sRGB conversion!): UV2 = (n1.x, n1.y), tangent.w = sign(n1.z)
+		var n1_xy := Vector2(n1.x, n1.y)
+		var n1_z_sign := -1.0 if n1.z < 0.0 else 1.0
+		var base := ei * 4
+
+		# 4 quad corners: (end -1/-1, -1/+1, +1/+1, +1/-1)
+		verts.append(a); norms.append(b); uvs.append(Vector2(-1.0, -1.0)); uv2s.append(n1_xy)
+		verts.append(a); norms.append(b); uvs.append(Vector2(-1.0, 1.0));  uv2s.append(n1_xy)
+		verts.append(b); norms.append(a); uvs.append(Vector2(1.0, 1.0));   uv2s.append(n1_xy)
+		verts.append(b); norms.append(a); uvs.append(Vector2(1.0, -1.0));  uv2s.append(n1_xy)
+		for _k in range(4):
+			tangents.append(n0.x); tangents.append(n0.y); tangents.append(n0.z); tangents.append(n1_z_sign)
+
+		indices.append(base); indices.append(base + 1); indices.append(base + 2)
+		indices.append(base); indices.append(base + 2); indices.append(base + 3)
+
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_TANGENT] = tangents
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_TEX_UV2] = uv2s
+	arr[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
+func _rebuild_gpu_instanced_icos() -> void:
+	if not _gpu_ico_mmi:
+		return
+	if gpu_instanced_icos <= 0:
+		_gpu_ico_mmi.multimesh = null
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = false
+	mm.use_custom_data = true
+	mm.mesh = _build_unit_ico_beam_mesh()
+	mm.instance_count = gpu_instanced_icos
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	var cols: Array[Color] = [_active_palette.secondary, _active_palette.accent, _active_palette.quaternary]
+	for i in range(gpu_instanced_icos):
+		var pos := Vector3(
+			rng.randf_range(-160.0, 160.0),
+			rng.randf_range(-90.0, 90.0),
+			rng.randf_range(-280.0, 140.0)
+		)
+		var rot := Vector3(rng.randf_range(0.0, 360.0), rng.randf_range(0.0, 360.0), rng.randf_range(0.0, 360.0))
+		var r_sz := rng.randf_range(3.5, 11.0)
+		var basis := Basis.from_euler(Vector3(deg_to_rad(rot.x), deg_to_rad(rot.y), deg_to_rad(rot.z))).scaled(Vector3.ONE * r_sz)
+		mm.set_instance_transform(i, Transform3D(basis, pos))
+		var c: Color = cols[rng.randi() % cols.size()]
+		mm.set_instance_custom_data(i, Color(c.r, c.g, c.b, 1.0))
+	_gpu_ico_mmi.multimesh = mm
+
+func _rebuild_gpu_single_mesh() -> void:
+	if not _gpu_single_mesh_inst:
+		return
+	if gpu_mesh_tris <= 0:
+		_gpu_single_mesh_inst.mesh = null
+		return
+	# Single high-density regular polygon / radial disk mesh with exactly ~gpu_mesh_tris triangles
+	var tri_count := maxi(gpu_mesh_tris, 3)
+	var rings := maxi(int(sqrt(float(tri_count) / 4.0)), 2)
+	var segs := maxi(int(float(tri_count) / float(rings * 2)), 6)
+	var radius := 38.0
+	var line_verts := PackedVector3Array()
+	var line_cols := PackedColorArray()
+	var c_in := _active_palette.quaternary
+	var c_out := _active_palette.secondary
+	for r_i in range(rings):
+		var r0 := radius * (float(r_i) / float(rings))
+		var r1 := radius * (float(r_i + 1) / float(rings))
+		var z0 := sin(float(r_i) / float(rings) * PI) * 8.0
+		var z1 := sin(float(r_i + 1) / float(rings) * PI) * 8.0
+		var col0 := c_in.lerp(c_out, float(r_i) / float(rings))
+		var col1 := c_in.lerp(c_out, float(r_i + 1) / float(rings))
+		col0.a = 0.25
+		col1.a = 0.25
+		for s in range(segs):
+			var a0 := TAU * float(s) / float(segs)
+			var a1 := TAU * float(s + 1) / float(segs)
+			var p00 := Vector3(cos(a0) * r0, sin(a0) * r0, z0)
+			var p01 := Vector3(cos(a1) * r0, sin(a1) * r0, z0)
+			var p10 := Vector3(cos(a0) * r1, sin(a0) * r1, z1)
+			var p11 := Vector3(cos(a1) * r1, sin(a1) * r1, z1)
+			# Edges of the 2 triangles in this quad cell
+			line_verts.append(p00); line_verts.append(p10); line_cols.append(col0); line_cols.append(col1)
+			line_verts.append(p10); line_verts.append(p11); line_cols.append(col1); line_cols.append(col1)
+			line_verts.append(p00); line_verts.append(p11); line_cols.append(col0); line_cols.append(col1)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = line_verts
+	arr[Mesh.ARRAY_COLOR] = line_cols
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
+	_gpu_single_mesh_inst.mesh = mesh
+
+func _init_stress_icosahedrons() -> void:
+	_stress_icosahedrons.clear()
+	if extra_icosahedrons <= 0:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1337
+	var roles := ["secondary", "accent", "quat"]
+	for i in range(extra_icosahedrons):
+		_stress_icosahedrons.append({
+			"kind": "icosa",
+			"pos": Vector3(
+				rng.randf_range(-160.0, 160.0),
+				rng.randf_range(-90.0, 90.0),
+				rng.randf_range(-280.0, 140.0)
+			),
+			"r": rng.randf_range(3.5, 11.0),
+			"rot": Vector3(rng.randf_range(0.0, 360.0), rng.randf_range(0.0, 360.0), rng.randf_range(0.0, 360.0)),
+			"spin": Vector3(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.3, 0.3), 0.0),
+			"role": roles[rng.randi() % roles.size()],
+		})
+
+func get_segment_count() -> int:
+	return _renderer.get_segment_count() if _renderer else 0
+
+func _init_stress_landmarks() -> void:
+	_stress_landmarks.clear()
+	if extra_landmarks <= 0:
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9001
+	var kinds := ["box", "octa", "icosa", "sphere"]
+	var roles := ["secondary", "accent", "quat"]
+	for i in range(extra_landmarks):
+		var kind: String = kinds[i % kinds.size()]
+		var role: String = roles[rng.randi() % roles.size()]
+		var pos := Vector3(
+			rng.randf_range(-140.0, 140.0),
+			rng.randf_range(-80.0, 80.0),
+			rng.randf_range(-260.0, 120.0)
+		)
+		var rot := Vector3(rng.randf_range(0.0, 360.0), rng.randf_range(0.0, 360.0), rng.randf_range(0.0, 360.0))
+		var spin := Vector3(rng.randf_range(-0.25, 0.25), rng.randf_range(-0.25, 0.25), 0.0)
+		if kind == "box":
+			var sz := rng.randf_range(4.0, 14.0)
+			_stress_landmarks.append({"kind": "box", "pos": pos, "size": Vector3(sz, sz * rng.randf_range(0.5, 2.0), sz), "rot": rot, "spin": spin, "role": role})
+		else:
+			_stress_landmarks.append({"kind": kind, "pos": pos, "r": rng.randf_range(4.0, 10.0), "rot": rot, "spin": spin, "role": role})
 
 func _init_stars() -> void:
 	var rng := RandomNumberGenerator.new()
@@ -596,21 +956,25 @@ func _init_landmarks() -> void:
 		{"pos": Vector3(18.0, 12.0, -458.0), "r": 8.0},
 	]
 	_gates.clear()
-	for i in range(gate_specs.size()):
-		var p: Vector3 = gate_specs[i]["pos"]
-		var prev_p: Vector3 = Vector3.ZERO if i == 0 else gate_specs[i - 1]["pos"]
-		var next_p: Vector3 = gate_specs[i + 1]["pos"] if i < gate_specs.size() - 1 else (p + (p - prev_p))
-		var tangent := (next_p - prev_p).normalized()
-		# Orient ring plane perpendicular to the flight path tangent
-		var ring_basis := Basis.looking_at(tangent, Vector3.UP)
-		_gates.append({
-			"pos": p,
-			"r": gate_specs[i]["r"],
-			"basis": ring_basis,
-			"normal": tangent,
-			"cleared": false,
-			"flash": 0.0,
-		})
+	# Build Loop 1 (Gates 1–10 in Home Sector) + Loop 2 (Gates 11–20 at FAR_CLUSTER_OFFSET, 50 km away!)
+	for sector in range(2):
+		var offset := Vector3.ZERO if sector == 0 else FAR_CLUSTER_OFFSET
+		for i in range(gate_specs.size()):
+			var p: Vector3 = (gate_specs[i]["pos"] as Vector3) + offset
+			var prev_p: Vector3 = offset if i == 0 else ((gate_specs[i - 1]["pos"] as Vector3) + offset)
+			var next_p: Vector3 = ((gate_specs[i + 1]["pos"] as Vector3) + offset) if i < gate_specs.size() - 1 else (p + (p - prev_p))
+			var tangent := (next_p - prev_p).normalized()
+			# Orient ring plane perpendicular to the flight path tangent
+			var ring_basis := Basis.looking_at(tangent, Vector3.UP)
+			_gates.append({
+				"pos": p,
+				"r": gate_specs[i]["r"],
+				"basis": ring_basis,
+				"normal": tangent,
+				"cleared": false,
+				"flash": 0.0,
+				"sector": sector,
+			})
 
 	_landmarks = [
 		# Diverse geometric wireframe primitives for parallax, depth & scale
@@ -630,6 +994,13 @@ func _init_landmarks() -> void:
 		{"kind": "icosa", "pos": Vector3(24, -34, -338), "r": 10.0, "rot": Vector3(0, 25, 10), "spin": Vector3(0.16, -0.18, 0.0), "role": "secondary"},
 		{"kind": "box", "pos": Vector3(52, 24, -424), "size": Vector3(12, 12, 12), "rot": Vector3(30, 45, 15), "spin": Vector3(0.12, 0.18, 0.0), "role": "accent"},
 	]
+
+	# Duplicate the entire landmark cluster 50 km straight ahead for long-range warp & navigation tuning
+	var base_count := _landmarks.size()
+	for i in range(base_count):
+		var clone := (_landmarks[i] as Dictionary).duplicate()
+		clone["pos"] = (clone["pos"] as Vector3) + FAR_CLUSTER_OFFSET
+		_landmarks.append(clone)
 
 func _update_gates(delta: float) -> void:
 	if _timer_running:
@@ -673,8 +1044,18 @@ func _update_gates(delta: float) -> void:
 						_best_time = _run_time
 						_save_best_time()
 						_show_vector_banner("NEW BEST %.2f" % _run_time, 4.0)
+						if _sfx:
+							_sfx.play("new_best", -6.0)
 					else:
 						_show_vector_banner("TIME %.2f" % _run_time, 3.8)
+						if _sfx:
+							_sfx.play("course_clear", -7.0)
+				elif _next_gate_idx == 10:
+					_show_vector_banner("WARP TO SECTOR 2", 3.8)
+					if _sfx:
+						_sfx.play_gate(9)
+				elif _sfx:
+					_sfx.play_gate((_next_gate_idx - 1) % 10)
 
 	_prev_ship_pos = ship_pos
 	_has_prev_ship_pos = true
@@ -727,12 +1108,13 @@ func _draw_gates() -> void:
 			dash = 0.25 if i == _next_gate_idx + 1 else 0.0
 			phase = _time * 0.12
 
+		var gate_segs := _curve_lod_segments(g["pos"], r_val, 64)
 		VectorscopeGeometry.draw_orbit_ellipse(
-			_renderer, r_val, r_val, col, w_mult, dash, 0.55, phase, 1.0, xf, 64
+			_renderer, r_val, r_val, col, w_mult, dash, 0.55, phase, 1.0, xf, gate_segs
 		)
 
-		# Subtle dashed centerline leading to the next gate
-		if i == _next_gate_idx and i < _gates.size() - 1:
+		# Subtle dashed centerline leading to the next gate (skip the 50 km jump between Sector 1 and Sector 2)
+		if i == _next_gate_idx and i < _gates.size() - 1 and _gates[i].get("sector", 0) == _gates[i + 1].get("sector", 0):
 			var next_pos: Vector3 = _gates[i + 1]["pos"]
 			var guide_col := _active_palette.grid
 			guide_col.a = 0.55
@@ -802,14 +1184,21 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 		if streak > 0.005:
 			# Every star stretches strictly along the jump axis following the acceleration curve,
 			# reaching all the way from the vanishing point ahead to off the edge of the screen behind.
+			# Once near/at warp speed, cycle glowing streak pulses along each rail so the tunnel feels alive.
+			var v_seed: float = _star_seeds[i] if i < _star_seeds.size() else 0.5
 			var far_len := streak * 520.0
 			var near_len := streak * 520.0
 			var far_p := p + jump_dir * far_len
 			var near_p := p - jump_dir * near_len
+			var total_len := far_len + near_len
+			var dash_blend := smoothstep(0.45, 0.98, streak)
+			var dash_freq := lerpf(0.0, 0.006 + v_seed * 0.005, dash_blend)
+			var dash_duty := lerpf(0.95, 0.52, dash_blend)
+			var dash_phase := -_warp_scroll * (0.75 + v_seed * 0.9)
 			var head_col := Color(_active_palette.text.r, _active_palette.text.g, _active_palette.text.b, lerpf(0.72, 1.0, streak))
 			_renderer.add_segment_3d(
 				far_p, near_p,
-				tail_col, head_col, lerpf(0.55, 1.25, streak), 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0
+				tail_col, head_col, lerpf(0.55, 1.25, streak), dash_freq, dash_duty, dash_phase, 0.0, total_len, 0.0, 1.0, 1.0, 0.0
 			)
 		else:
 			# Project star directly to 2D for true round phosphor dots with wide magnitude variance.
@@ -853,7 +1242,30 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 			_renderer.add_segment_2d(sp, sp + Vector2(0.12, 0.0), star_col, width_var)
 
 func _draw_landmarks() -> void:
-	for lm in _landmarks:
+	_draw_landmark_list(_landmarks)
+	if not _stress_landmarks.is_empty():
+		_draw_landmark_list(_stress_landmarks)
+	if not _stress_icosahedrons.is_empty():
+		_draw_landmark_list(_stress_icosahedrons)
+
+func _curve_lod_segments(world_pos: Vector3, radius: float, max_segs: int = 64) -> int:
+	var cam: Camera3D = _ship.get_camera()
+	var cam_pos: Vector3 = _ship.get_camera_transform().origin
+	var dist: float = maxf(cam_pos.distance_to(world_pos), 1.0)
+	var fov: float = cam.fov if cam else 72.0
+	var vp_h := get_viewport().get_visible_rect().size.y
+	var focal_px := (vp_h * 0.5) / maxf(tan(deg_to_rad(fov * 0.5)), 0.001)
+	var px_radius := (radius / dist) * focal_px
+	if px_radius > 95.0:
+		return max_segs
+	if px_radius > 38.0:
+		return mini(max_segs, 36)
+	if px_radius > 14.0:
+		return mini(max_segs, 20)
+	return mini(max_segs, 12)
+
+func _draw_landmark_list(list: Array[Dictionary]) -> void:
+	for lm in list:
 		var base_rot: Vector3 = lm["rot"]
 		var spin: Vector3 = lm.get("spin", Vector3.ZERO)
 		var euler := Vector3(deg_to_rad(base_rot.x), deg_to_rad(base_rot.y), deg_to_rad(base_rot.z)) + spin * _time
@@ -861,8 +1273,9 @@ func _draw_landmarks() -> void:
 		var col := _resolve_color(lm["role"])
 		match lm["kind"]:
 			"ring":
+				var segs := _curve_lod_segments(lm["pos"], float(lm["r"]), 64)
 				VectorscopeGeometry.draw_orbit_ellipse(
-					_renderer, lm["r"], lm["r"], col, 1.05, lm.get("dash", 0.0), 0.55, _time * 0.15, 1.0, xf, 72
+					_renderer, lm["r"], lm["r"], col, 1.05, lm.get("dash", 0.0), 0.55, _time * 0.15, 1.0, xf, segs
 				)
 			"box":
 				VectorscopeGeometry.draw_box(_renderer, lm["size"], col, 0.9, 1.0, xf, 0.0, 0.75)
@@ -871,4 +1284,5 @@ func _draw_landmarks() -> void:
 			"icosa":
 				VectorscopeGeometry.draw_icosahedron(_renderer, lm["r"], col, 0.85, 1.0, xf, 0.0)
 			"sphere":
-				VectorscopeGeometry.draw_sphere_rings(_renderer, lm["r"], 6, 4, _active_palette.primary, col, 1.0, 0.75, xf, 72)
+				var segs := _curve_lod_segments(lm["pos"], float(lm["r"]), 64)
+				VectorscopeGeometry.draw_sphere_rings(_renderer, lm["r"], 6, 4, _active_palette.primary, col, 1.0, 0.75, xf, segs)

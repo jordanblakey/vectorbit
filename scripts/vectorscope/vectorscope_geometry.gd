@@ -78,6 +78,32 @@ static func draw_sphere_rings(
 			mer_trim = clamp(clamp(trim_end, 0.0, 1.0) * mer_span - float(j) * mer_step, 0.0, 1.0)
 		r.add_polyline_3d(pts, cols, true, width_mult * 0.82, 0.0, 0.5, 0.0, mer_trim, 0.0, xform, true)
 
+	# Perspective-exact view-facing silhouette rim (cel-shaded contour circle).
+	# Tangent cone from the camera hits the sphere at ring_dist = r^2/d toward cam with radius r*sqrt(1 - r^2/d^2).
+	if r.is_camera_mode() and trim_end > 0.01:
+		var cam_pos := r.get_camera_world_pos()
+		var to_cam := cam_pos - center_world
+		var dist := to_cam.length()
+		if dist > radius * 1.02:
+			var n := to_cam / dist
+			var ratio := radius / dist
+			var rim_center := center_world + n * (radius * ratio)
+			var rim_r := radius * sqrt(maxf(1.0 - ratio * ratio, 0.0))
+			var ref_up := Vector3.UP if absf(n.dot(Vector3.UP)) < 0.92 else Vector3.FORWARD
+			var side_a := n.cross(ref_up).normalized()
+			var side_b := n.cross(side_a).normalized()
+			var rim_pts := PackedVector3Array()
+			var rim_cols := PackedColorArray()
+			var rim_up := xform.basis.y.normalized()
+			for s in range(segments):
+				var theta: float = TAU * float(s) / float(segments)
+				var wp := rim_center + (side_a * cos(theta) + side_b * sin(theta)) * rim_r
+				rim_pts.append(wp)
+				var v_dir := (wp - center_world).normalized().dot(rim_up)
+				var v_t := clampf(0.5 + 0.5 * v_dir, 0.0, 1.0)
+				rim_cols.append(col_bottom.lerp(col_top, v_t))
+			r.add_polyline_3d(rim_pts, rim_cols, true, width_mult * 1.15, 0.0, 0.5, 0.0, trim_end, 0.0, Transform3D.IDENTITY, true)
+
 
 static func draw_orbit_ellipse(
 	r: VectorscopeRenderer,
@@ -216,6 +242,84 @@ static func draw_box(
 		r.add_segment_3d(a, b, edge_col, edge_col, edge_w, dash_freq, 0.55, 0.0, 0.0, a.distance_to(b), 0.0, 1.0, e_trim, 0.0)
 
 
+# Precomputed static unit polyhedron topology (avoids per-frame Dictionary/Array allocations)
+const _OCTA_VERTS: Array[Vector3] = [
+	Vector3(0.0, 1.0, 0.0), Vector3(0.0, -1.0, 0.0),
+	Vector3(1.0, 0.0, 0.0), Vector3(-1.0, 0.0, 0.0),
+	Vector3(0.0, 0.0, 1.0), Vector3(0.0, 0.0, -1.0),
+]
+const _OCTA_TRIS: Array[Vector3i] = [
+	Vector3i(0, 4, 2), Vector3i(0, 3, 4), Vector3i(0, 5, 3), Vector3i(0, 2, 5),
+	Vector3i(1, 2, 4), Vector3i(1, 4, 3), Vector3i(1, 3, 5), Vector3i(1, 5, 2),
+]
+static var _octa_topo: Dictionary = {}
+static var _ico_topo: Dictionary = {}
+
+static func _build_topology(verts: Array[Vector3], tris: Array[Vector3i]) -> Dictionary:
+	var face_centers: Array[Vector3] = []
+	var face_normals: Array[Vector3] = []
+	var edge_map := {}
+	var edges: Array[Vector2i] = []
+	var edge_faces: Array[Vector2i] = []
+
+	for fi in range(tris.size()):
+		var t: Vector3i = tris[fi]
+		var a: Vector3 = verts[t.x]
+		var b: Vector3 = verts[t.y]
+		var c: Vector3 = verts[t.z]
+		var fc: Vector3 = (a + b + c) / 3.0
+		var n: Vector3 = (b - a).cross(c - a)
+		if n.dot(fc) < 0.0:
+			n = -n
+		face_centers.append(fc)
+		face_normals.append(n.normalized())
+
+		for pair in [
+			Vector2i(mini(t.x, t.y), maxi(t.x, t.y)),
+			Vector2i(mini(t.y, t.z), maxi(t.y, t.z)),
+			Vector2i(mini(t.z, t.x), maxi(t.z, t.x)),
+		]:
+			if not edge_map.has(pair):
+				edge_map[pair] = edges.size()
+				edges.append(pair)
+				edge_faces.append(Vector2i(fi, fi))
+			else:
+				var eidx: int = edge_map[pair]
+				edge_faces[eidx] = Vector2i(edge_faces[eidx].x, fi)
+
+	return {
+		"verts": verts,
+		"face_centers": face_centers,
+		"face_normals": face_normals,
+		"edges": edges,
+		"edge_faces": edge_faces,
+	}
+
+static func _get_octa_topo() -> Dictionary:
+	if _octa_topo.is_empty():
+		_octa_topo = _build_topology(_OCTA_VERTS, _OCTA_TRIS)
+	return _octa_topo
+
+static func _get_ico_topo() -> Dictionary:
+	if _ico_topo.is_empty():
+		var phi: float = (1.0 + sqrt(5.0)) * 0.5
+		var raw: Array[Vector3] = [
+			Vector3(-1, phi, 0), Vector3(1, phi, 0), Vector3(-1, -phi, 0), Vector3(1, -phi, 0),
+			Vector3(0, -1, phi), Vector3(0, 1, phi), Vector3(0, -1, -phi), Vector3(0, 1, -phi),
+			Vector3(phi, 0, -1), Vector3(phi, 0, 1), Vector3(-phi, 0, -1), Vector3(-phi, 0, 1),
+		]
+		var verts: Array[Vector3] = []
+		for p in raw:
+			verts.append(p.normalized())
+		var tris: Array[Vector3i] = [
+			Vector3i(0, 11, 5), Vector3i(0, 5, 1), Vector3i(0, 1, 7), Vector3i(0, 7, 10), Vector3i(0, 10, 11),
+			Vector3i(1, 5, 9), Vector3i(5, 11, 4), Vector3i(11, 10, 2), Vector3i(10, 7, 6), Vector3i(7, 1, 8),
+			Vector3i(3, 9, 4), Vector3i(3, 4, 2), Vector3i(3, 2, 6), Vector3i(3, 6, 8), Vector3i(3, 8, 9),
+			Vector3i(4, 9, 5), Vector3i(2, 4, 11), Vector3i(6, 2, 10), Vector3i(8, 6, 7), Vector3i(9, 8, 1),
+		]
+		_ico_topo = _build_topology(verts, tris)
+	return _ico_topo
+
 static func draw_octahedron(
 	r: VectorscopeRenderer,
 	radius: float,
@@ -226,19 +330,8 @@ static func draw_octahedron(
 	height_scale: float = 1.0,
 	dash_back_freq: float = 0.0
 ) -> void:
-	var v: Array[Vector3] = [
-		Vector3(0.0, radius * height_scale, 0.0),
-		Vector3(0.0, -radius * height_scale, 0.0),
-		Vector3(radius, 0.0, 0.0),
-		Vector3(-radius, 0.0, 0.0),
-		Vector3(0.0, 0.0, radius),
-		Vector3(0.0, 0.0, -radius),
-	]
-	var tris: Array[Vector3i] = [
-		Vector3i(0, 4, 2), Vector3i(0, 3, 4), Vector3i(0, 5, 3), Vector3i(0, 2, 5),
-		Vector3i(1, 2, 4), Vector3i(1, 4, 3), Vector3i(1, 3, 5), Vector3i(1, 5, 2),
-	]
-	_draw_convex_poly_edges(r, v, tris, color, width_mult, trim_end, xform, dash_back_freq)
+	var topo := _get_octa_topo()
+	_draw_cached_convex(r, topo, radius, height_scale, color, width_mult, trim_end, xform, dash_back_freq)
 
 
 static func draw_icosahedron(
@@ -250,74 +343,53 @@ static func draw_icosahedron(
 	xform: Transform3D = Transform3D.IDENTITY,
 	dash_freq: float = 0.0
 ) -> void:
-	var phi: float = (1.0 + sqrt(5.0)) * 0.5
-	var raw: Array[Vector3] = [
-		Vector3(-1, phi, 0), Vector3(1, phi, 0), Vector3(-1, -phi, 0), Vector3(1, -phi, 0),
-		Vector3(0, -1, phi), Vector3(0, 1, phi), Vector3(0, -1, -phi), Vector3(0, 1, -phi),
-		Vector3(phi, 0, -1), Vector3(phi, 0, 1), Vector3(-phi, 0, -1), Vector3(-phi, 0, 1),
-	]
-	var v: Array[Vector3] = []
-	for p in raw:
-		v.append(p.normalized() * radius)
-	var tris: Array[Vector3i] = [
-		Vector3i(0, 11, 5), Vector3i(0, 5, 1), Vector3i(0, 1, 7), Vector3i(0, 7, 10), Vector3i(0, 10, 11),
-		Vector3i(1, 5, 9), Vector3i(5, 11, 4), Vector3i(11, 10, 2), Vector3i(10, 7, 6), Vector3i(7, 1, 8),
-		Vector3i(3, 9, 4), Vector3i(3, 4, 2), Vector3i(3, 2, 6), Vector3i(3, 6, 8), Vector3i(3, 8, 9),
-		Vector3i(4, 9, 5), Vector3i(2, 4, 11), Vector3i(6, 2, 10), Vector3i(8, 6, 7), Vector3i(9, 8, 1),
-	]
-	_draw_convex_poly_edges(r, v, tris, color, width_mult, trim_end, xform, dash_freq)
+	var topo := _get_ico_topo()
+	_draw_cached_convex(r, topo, radius, 1.0, color, width_mult, trim_end, xform, dash_freq)
 
 
-## Draws unique edges of any closed convex polyhedron centered at local origin,
-## dimming edges whose adjacent faces are all back-facing (occluded).
-static func _draw_convex_poly_edges(
+static func _draw_cached_convex(
 	r: VectorscopeRenderer,
-	verts: Array[Vector3],
-	tris: Array[Vector3i],
+	topo: Dictionary,
+	radius: float,
+	height_scale: float,
 	color: Color,
 	width_mult: float,
 	trim_end: float,
 	xform: Transform3D,
 	dash_freq: float = 0.0
 ) -> void:
+	var verts: Array[Vector3] = topo["verts"]
+	var face_centers: Array[Vector3] = topo["face_centers"]
+	var face_normals: Array[Vector3] = topo["face_normals"]
+	var edges: Array[Vector2i] = topo["edges"]
+	var edge_faces: Array[Vector2i] = topo["edge_faces"]
+
+	var f_count: int = face_centers.size()
+	var face_vis := PackedByteArray()
+	face_vis.resize(f_count)
+	var scale_v := Vector3(radius, radius * height_scale, radius)
+	var basis: Basis = xform.basis
+	var origin: Vector3 = xform.origin
+	for fi in range(f_count):
+		var fc_w: Vector3 = origin + basis * (face_centers[fi] * scale_v)
+		var fn_w: Vector3 = basis * face_normals[fi]
+		face_vis[fi] = 1 if r.is_face_front_facing(fc_w, fn_w) else 0
+
 	var occluded_col: Color = r.get_occluded_color(color)
-	var center_w: Vector3 = xform.origin
-	var edge_visible := {}
-	var edge_order: Array[Vector2i] = []
-
-	for tri in tris:
-		var wa: Vector3 = xform * verts[tri.x]
-		var wb: Vector3 = xform * verts[tri.y]
-		var wc: Vector3 = xform * verts[tri.z]
-		var f_center: Vector3 = (wa + wb + wc) / 3.0
-		var normal: Vector3 = (wb - wa).cross(wc - wa)
-		# Guarantee outward normal for a convex shape centered around origin
-		if normal.dot(f_center - center_w) < 0.0:
-			normal = -normal
-		var vis: bool = r.is_face_front_facing(f_center, normal)
-
-		var pairs: Array[Vector2i] = [
-			Vector2i(mini(tri.x, tri.y), maxi(tri.x, tri.y)),
-			Vector2i(mini(tri.y, tri.z), maxi(tri.y, tri.z)),
-			Vector2i(mini(tri.z, tri.x), maxi(tri.z, tri.x)),
-		]
-		for e in pairs:
-			if not edge_visible.has(e):
-				edge_visible[e] = vis
-				edge_order.append(e)
-			elif vis:
-				edge_visible[e] = true
-
-	var step: float = 0.015 if edge_order.size() > 16 else 0.045
-	for idx in range(edge_order.size()):
-		var e: Vector2i = edge_order[idx]
-		var is_vis: bool = edge_visible[e]
-		var a: Vector3 = xform * verts[e.x]
-		var b: Vector3 = xform * verts[e.y]
+	var occ_w: float = width_mult * 0.82
+	var e_count: int = edges.size()
+	var step: float = 0.015 if e_count > 16 else 0.045
+	var full_trim: bool = trim_end >= 0.999
+	for idx in range(e_count):
+		var e: Vector2i = edges[idx]
+		var ef: Vector2i = edge_faces[idx]
+		var is_vis: bool = (face_vis[ef.x] | face_vis[ef.y]) != 0
+		var a: Vector3 = origin + basis * (verts[e.x] * scale_v)
+		var b: Vector3 = origin + basis * (verts[e.y] * scale_v)
 		var col: Color = color if is_vis else occluded_col
-		var w: float = width_mult if is_vis else width_mult * 0.82
-		var e_trim: float = clamp(trim_end * 1.5 - float(idx) * step, 0.0, 1.0)
-		r.add_segment_3d(a, b, col, col, w, dash_freq, 0.55, 0.0, 0.0, a.distance_to(b), 0.0, 1.0, e_trim, 0.0)
+		var w: float = width_mult if is_vis else occ_w
+		var e_trim: float = 1.0 if full_trim else clampf(trim_end * 1.5 - float(idx) * step, 0.0, 1.0)
+		r.add_segment_3d(a, b, col, col, w, dash_freq, 0.55, 0.0, 0.0, 1.0, 0.0, 1.0, e_trim, 0.0)
 
 
 ## Draws a subtle flat blueprint grid with `+` crosshair tick intersections around `center`.

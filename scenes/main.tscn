@@ -1,4 +1,4 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://scripts/space_world.gd" id="1_world"]
 [ext_resource type="Script" path="res://scripts/ship.gd" id="2_ship"]
@@ -10,6 +10,9 @@
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_crt"]
 shader = ExtResource("5_crt")
+
+[sub_resource type="CanvasItemMaterial" id="CanvasItemMaterial_add"]
+blend_mode = 1
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_world")
@@ -42,6 +45,30 @@ script = ExtResource("4_renderer")
 layer = 0
 
 [node name="BeamDisplay" type="TextureRect" parent="VectorscopeLayer"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 0
+
+[node name="GpuViewport" type="SubViewport" parent="."]
+transparent_bg = true
+size = Vector2i(1280, 720)
+render_target_clear_mode = 0
+render_target_update_mode = 4
+
+[node name="GpuCamera" type="Camera3D" parent="GpuViewport"]
+fov = 72.0
+far = 250000.0
+
+[node name="GpuLayer" type="CanvasLayer" parent="."]
+layer = 0
+
+[node name="GpuDisplay" type="TextureRect" parent="GpuLayer"]
+material = SubResource("CanvasItemMaterial_add")
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0

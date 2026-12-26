@@ -10,10 +10,11 @@ extends Node3D
 @export var boost_accel: float = 52.0
 @export var boost_max_speed: float = 88.0
 @export var boost_duration: float = 1.35
-@export var boost_cooldown: float = 3.5
+@export var boost_cooldown: float = 0.0
 
 @export var jump_distance: float = 300.0
 @export var jump_duration: float = 0.75
+@export var jump_arm_duration: float = 2.2
 @export var jump_cooldown: float = 4.5
 @export var jump_exponent: float = 6.0
 
@@ -39,17 +40,81 @@ var _vertical_val: float = 0.0
 var _roll_val: float = 0.0
 var _roll_velocity: float = 0.0
 var _boost_timer: float = 0.0
+var _boost_strength: float = 0.0
 var _boost_cooldown_timer: float = 0.0
 var _jump_timer: float = 0.0
 var _jump_cooldown_timer: float = 0.0
+var _jump_arming: bool = false
+var _jump_arm_timer: float = 0.0
+var _jump_holding: bool = false
+var _jump_hold_time: float = 0.0
 var _jump_dir: Vector3 = Vector3.FORWARD
+var _cam_aim_blend: float = 0.0
+var _fov_was_jumping: bool = false
+var _fov_return_timer: float = 0.0
+var _fov_return_from: float = 72.0
+const FOV_RETURN_DURATION: float = 0.22
 var _local_input: Vector3 = Vector3.ZERO
 var _camera_rig: Node3D
 var _camera: Camera3D
+var _jump_sfx_player: AudioStreamPlayer
+var _jump_sfx_fading: bool = false
+var _live_audio_player: AudioStreamPlayer
+var _live_audio_pb: AudioStreamGeneratorPlayback
+var _live_sr: float = 22050.0
+# Continuous procedural synth state (never loops, zero seam pops!)
+var _lfsr_thr: int = 0x15A3B
+var _thr_n_phase: float = 0.0
+var _thr_n_hold: float = 1.0
+var _thr_lp1: float = 0.0
+var _thr_lp2: float = 0.0
+var _thr_gain: float = 0.0
+var _lfsr_rcs: int = 0x1C2B3
+var _rcs_n_phase: float = 0.0
+var _rcs_n_hold: float = 1.0
+var _rcs_prev: float = 0.0
+var _rcs_hp: float = 0.0
+var _rcs_gain: float = 0.0
+var _drone_p1: float = 0.0
+var _drone_p2: float = 0.0
+var _drone_p3: float = 0.0
+var _drone_gain: float = 0.0
+var _sfx: VectorSFX
+var _world: Node
+
+func set_world(world: Node) -> void:
+	_world = world
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_PAUSABLE
 	_setup_input_map()
 	_setup_camera_rig()
+	_setup_jump_sfx()
+
+func set_sfx(sfx: VectorSFX) -> void:
+	_sfx = sfx
+	if _sfx and _jump_sfx_player:
+		var syn := _sfx.get_stream("hyperspace_charge")
+		if syn:
+			_jump_sfx_player.stream = syn
+
+func _setup_jump_sfx() -> void:
+	_jump_sfx_player = AudioStreamPlayer.new()
+	_jump_sfx_player.name = "HyperspaceSFX"
+	_jump_sfx_player.volume_db = -5.0
+	add_child(_jump_sfx_player)
+
+	# Single real-time procedural generator for thruster rumble + boost + RCS hiss + hyperspace drone
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = _live_sr
+	gen.buffer_length = 0.08
+	_live_audio_player = AudioStreamPlayer.new()
+	_live_audio_player.name = "LiveShipAudio"
+	_live_audio_player.stream = gen
+	_live_audio_player.volume_db = 0.0
+	add_child(_live_audio_player)
+	_live_audio_player.play()
+	_live_audio_pb = _live_audio_player.get_stream_playback() as AudioStreamGeneratorPlayback
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
@@ -62,6 +127,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_pending_mouse_delta += event.relative
 
 func release_mouse() -> void:
+	_pending_mouse_delta = Vector2.ZERO
 	if _mouse_captured:
 		_mouse_captured = false
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -103,6 +169,9 @@ func _physics_process(delta: float) -> void:
 	if roll_delta != 0.0:
 		rotate_object_local(Vector3.FORWARD, -roll_delta)
 
+	if _jump_arming:
+		_apply_waypoint_aim_assist(delta, absf(yaw_input) + absf(pitch_input))
+
 	transform.basis = transform.basis.orthonormalized()
 
 	# --- Translation (Forward / Strafe / Vertical) ---
@@ -143,14 +212,24 @@ func _physics_process(delta: float) -> void:
 	_vertical_val = lerpf(_vertical_val, target_vert, rcs_rate)
 	_roll_val = lerpf(_roll_val, target_roll, rcs_rate)
 
-	# --- Blue Forward Boost (A button / F key) ---
+	# Continuous real-time procedural audio (zero loops, zero pops, infinite non-repeating noise!)
+	_pump_live_audio()
+
+	# --- Blue Forward Boost (RT / A / Space — hold to sustain!) ---
 	if _boost_cooldown_timer > 0.0:
 		_boost_cooldown_timer = maxf(0.0, _boost_cooldown_timer - delta)
-	if _boost_timer > 0.0:
-		_boost_timer = maxf(0.0, _boost_timer - delta)
-	if Input.is_action_just_pressed("boost") and _boost_timer <= 0.0 and _boost_cooldown_timer <= 0.0:
+	var boost_held := Input.is_action_pressed("boost")
+	if boost_held and _boost_cooldown_timer <= 0.0:
 		_boost_timer = boost_duration
 		_boost_cooldown_timer = boost_cooldown
+		_boost_strength = minf(1.0, _boost_strength + delta * 4.5)
+	elif _boost_timer > 0.0:
+		_boost_timer = maxf(0.0, _boost_timer - delta)
+		_boost_strength = maxf(0.0, _boost_strength - delta * 2.2)
+		if _boost_strength <= 0.0:
+			_boost_timer = 0.0
+	else:
+		_boost_strength = maxf(0.0, _boost_strength - delta * 2.2)
 
 	var is_boosting := _boost_timer > 0.0
 	# Smooth ramp-in (first 0.25s) and gentle taper-out (last 0.45s) for a sustained, controllable burn
@@ -174,61 +253,240 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity = velocity.normalized() * current_cap
 
-	# --- Lightspeed Jump (B button / V key) ---
+	# --- Lightspeed Jump (X button / V key; hold to arm boresight reticle, keep holding to warp!) ---
 	if _jump_cooldown_timer > 0.0:
 		_jump_cooldown_timer = maxf(0.0, _jump_cooldown_timer - delta)
-	if Input.is_action_just_pressed("jump") and _jump_timer <= 0.0 and _jump_cooldown_timer <= 0.0:
-		_jump_timer = jump_duration
-		_jump_cooldown_timer = jump_cooldown
-		_jump_dir = (-transform.basis.z).normalized()
+	var jump_pressed := Input.is_action_pressed("jump")
+	var is_warping := _jump_timer > 0.0 or _jump_holding
+
+	if not is_warping:
+		if jump_pressed and _jump_cooldown_timer <= 0.0:
+			if not _jump_arming and _jump_sfx_player and _jump_sfx_player.stream and not (_sfx and _sfx.muted):
+				_jump_sfx_fading = false
+				_jump_sfx_player.volume_db = -5.0
+				_jump_sfx_player.play()
+			_jump_arming = true
+			_jump_arm_timer = minf(_jump_arm_timer + delta, jump_arm_duration)
+			if _jump_arm_timer >= jump_arm_duration:
+				_jump_arming = false
+				_jump_arm_timer = 0.0
+				_jump_timer = jump_duration
+				_jump_holding = false
+				_jump_hold_time = 0.0
+				_jump_cooldown_timer = jump_cooldown
+				_jump_dir = (-transform.basis.z).normalized()
+		else:
+			# Early release cancels arming cleanly (works as on-demand camera-centering aim mode!)
+			if _jump_arming and _jump_sfx_player and _jump_sfx_player.playing:
+				_jump_sfx_fading = true
+			_jump_arming = false
+			_jump_arm_timer = 0.0
+
+	if _jump_sfx_fading and _jump_sfx_player:
+		if _jump_sfx_player.playing:
+			_jump_sfx_player.volume_db -= 42.0 * delta
+			if _jump_sfx_player.volume_db <= -36.0:
+				_jump_sfx_player.stop()
+				_jump_sfx_fading = false
+		else:
+			_jump_sfx_fading = false
 
 	var jump_move := Vector3.ZERO
 	if _jump_timer > 0.0:
 		var prev_u := 1.0 - (_jump_timer / jump_duration)
 		_jump_timer = maxf(0.0, _jump_timer - delta)
 		var curr_u := 1.0 - (_jump_timer / jump_duration)
-		# Ease-in exponential: slow wind-up accelerating rapidly to arrival, then instant drop back to base drift
+		# Ease-in exponential: slow wind-up accelerating rapidly to arrival
 		var denom := maxf(pow(2.0, jump_exponent) - 1.0, 0.001)
 		var s_prev := (pow(2.0, jump_exponent * prev_u) - 1.0) / denom
 		var s_curr := (pow(2.0, jump_exponent * curr_u) - 1.0) / denom
 		jump_move = _jump_dir * ((s_curr - s_prev) * jump_distance)
+		# If still holding jump at the end of the ramp-up, keep accelerating exponentially!
+		if _jump_timer <= 0.0 and jump_pressed:
+			_jump_holding = true
+			_jump_hold_time = 0.0
+	elif _jump_holding:
+		if jump_pressed:
+			_jump_hold_time += delta
+			var denom := maxf(pow(2.0, jump_exponent) - 1.0, 0.001)
+			var base_peak_speed := (jump_distance / maxf(jump_duration, 0.05)) * (pow(2.0, jump_exponent) * jump_exponent * log(2.0) / denom)
+			var hold_speed := minf(base_peak_speed * pow(2.0, _jump_hold_time * 1.4), 15000.0)
+			jump_move = _jump_dir * (hold_speed * delta)
+			_jump_cooldown_timer = jump_cooldown
+		else:
+			_jump_holding = false
+			_jump_hold_time = 0.0
 
 	global_position += velocity * delta + jump_move
 
-	# --- Smooth 3rd-person chase camera ---
+	# --- Smooth 3rd-person chase camera (centers directly behind ship reticle while arming/warping) ---
+	var aim_target := 1.0 if (_jump_arming or _jump_timer > 0.0 or _jump_holding) else 0.0
+	var aim_rate := 7.5 if aim_target > 0.5 else 5.0
+	_cam_aim_blend = lerpf(_cam_aim_blend, aim_target, 1.0 - exp(-aim_rate * delta))
 	if _camera_rig and _camera_rig.is_inside_tree():
-		var pos_alpha := 1.0 - exp(-(camera_follow_sharpness * (2.6 if _jump_timer > 0.0 else 1.0)) * delta)
-		var rot_alpha := 1.0 - exp(-camera_rot_sharpness * delta)
-		_camera_rig.global_position = _camera_rig.global_position.lerp(global_position, pos_alpha)
+		var follow_mult := lerpf(1.0, 3.2, _cam_aim_blend)
+		var rot_mult := lerpf(1.0, 3.2, _cam_aim_blend)
+		var pos_alpha := 1.0 - exp(-(camera_follow_sharpness * follow_mult) * delta)
+		var rot_alpha := 1.0 - exp(-(camera_rot_sharpness * rot_mult) * delta)
+		var smooth_pos := _camera_rig.global_position.lerp(global_position, pos_alpha)
+		# Eliminate steady-state velocity lag completely while priming/warping so the reticle is 100% dead-center
+		_camera_rig.global_position = smooth_pos.lerp(global_position, _cam_aim_blend * _cam_aim_blend)
 		var target_quat := transform.basis.get_rotation_quaternion()
 		var cur_quat := _camera_rig.transform.basis.get_rotation_quaternion()
-		_camera_rig.transform.basis = Basis(cur_quat.slerp(target_quat, rot_alpha)).orthonormalized()
+		var smooth_quat := cur_quat.slerp(target_quat, rot_alpha)
+		_camera_rig.transform.basis = Basis(smooth_quat.slerp(target_quat, _cam_aim_blend * _cam_aim_blend)).orthonormalized()
+		if _camera:
+			var aim_offset := Vector3(0.0, 0.08, 8.2)
+			var cur_offset := camera_offset.lerp(aim_offset, _cam_aim_blend)
+			var cur_look := Vector3(0.0, 0.35, -6.0).lerp(Vector3(0.0, 0.08, -100.0), _cam_aim_blend)
+			_camera.transform = Transform3D(Basis.looking_at((cur_look - cur_offset).normalized(), Vector3.UP), cur_offset)
 	# Tie camera FOV strictly to ACTUAL ship speed + brief warp FOV kick during lightspeed jump
 	if _camera:
 		var spd_ratio := clampf((velocity.length() - max_speed) / maxf(boost_max_speed - max_speed, 1.0), 0.0, 1.0)
 		var jump_kick := get_jump_streak() * 34.0
 		var target_fov := lerpf(72.0, 82.0, spd_ratio) + jump_kick
-		var fov_rate := 10.0 if jump_kick > 0.1 else (14.0 if _camera.fov > target_fov + 1.5 else 3.0)
-		_camera.fov = lerpf(_camera.fov, target_fov, fov_rate * delta)
+		var is_jumping := jump_kick > 0.1
+		if _fov_was_jumping and not is_jumping:
+			_fov_return_from = _camera.fov
+			_fov_return_timer = FOV_RETURN_DURATION
+			if _jump_sfx_player and _jump_sfx_player.playing:
+				_jump_sfx_fading = true
+			if _sfx:
+				_sfx.play("hyperspace_exit", -3.0)
+		_fov_was_jumping = is_jumping
+
+		if is_jumping:
+			_fov_return_timer = 0.0
+			_camera.fov = lerpf(_camera.fov, target_fov, clampf(10.0 * delta, 0.0, 1.0))
+		elif _fov_return_timer > 0.0:
+			_fov_return_timer = maxf(0.0, _fov_return_timer - delta)
+			var u := 1.0 - (_fov_return_timer / FOV_RETURN_DURATION)
+			var ease_out := 1.0 - pow(1.0 - u, 3.0)
+			_camera.fov = lerpf(_fov_return_from, target_fov, ease_out)
+		else:
+			_camera.fov = lerpf(_camera.fov, target_fov, clampf(3.0 * delta, 0.0, 1.0))
+
+func _apply_waypoint_aim_assist(delta: float, stick_mag: float) -> void:
+	if not _world or not _world.has_method("get_aim_assist_targets"):
+		return
+	var targets: Array[Vector3] = _world.get_aim_assist_targets()
+	var fwd := (-transform.basis.z).normalized()
+	var best_dir := Vector3.ZERO
+	var best_angle := deg_to_rad(5.5) # Tight gentle nudge cone while priming warp drive
+	var found := false
+	for t_pos in targets:
+		var to_t: Vector3 = t_pos - global_position
+		var dist: float = to_t.length()
+		if dist < 1500.0:
+			continue
+		var dir_t := to_t / dist
+		var ang := acos(clampf(fwd.dot(dir_t), -1.0, 1.0))
+		if ang < best_angle:
+			best_angle = ang
+			best_dir = dir_t
+			found = true
+	if not found:
+		return
+	var target_quat := Basis.looking_at(best_dir, transform.basis.y).get_rotation_quaternion()
+	var cur_quat := transform.basis.get_rotation_quaternion()
+	# Subtle magnetic nudge (not a hard snap) so aiming still takes skill
+	var stick_scale := lerpf(1.0, 0.25, clampf(stick_mag, 0.0, 1.0))
+	var pull := clampf((1.35 * stick_scale) * delta, 0.0, 1.0)
+	transform.basis = Basis(cur_quat.slerp(target_quat, pull)).orthonormalized()
+
+func _pump_live_audio() -> void:
+	if _live_audio_pb == null:
+		return
+	var avail := _live_audio_pb.get_frames_available()
+	if avail <= 0:
+		return
+	var muted := _sfx != null and _sfx.muted
+	var normal_mag := clampf(maxf(_forward_mag, _reverse_mag), 0.0, 1.0)
+	var boost_mag := _boost_strength
+	var main_active := maxf(normal_mag, boost_mag)
+	var rcs_mag := clampf(maxf(maxf(absf(_strafe_val), absf(_vertical_val)), absf(_roll_val) * 0.75), 0.0, 1.0)
+	var warp_mag := get_jump_streak()
+
+	var target_thr := 0.0 if (muted or main_active < 0.02) else (0.045 * normal_mag + 0.075 * boost_mag)
+	var target_rcs := 0.0 if (muted or rcs_mag < 0.015) else (0.016 * rcs_mag)
+	var target_drone := 0.0 if (muted or warp_mag < 0.05) else (0.09 * warp_mag)
+
+	var inv_sr := 1.0 / _live_sr
+	var thr_clk_step := lerpf(lerpf(520.0, 680.0, normal_mag), 1080.0, boost_mag) * inv_sr
+	var thr_lp_k := lerpf(0.075, 0.13, boost_mag)
+	var rcs_clk_step := lerpf(5600.0, 7800.0, rcs_mag) * inv_sr
+	var drone_d1 := lerpf(52.0, 60.0, warp_mag) * inv_sr
+	var drone_d2 := lerpf(52.6, 60.7, warp_mag) * inv_sr
+	var drone_d3 := lerpf(104.0, 120.0, warp_mag) * inv_sr
+	var smooth_k := 0.004 # Per-sample gain smoothing eliminates any zipper/step noise
+
+	for _i in avail:
+		_thr_gain += (target_thr - _thr_gain) * smooth_k
+		_rcs_gain += (target_rcs - _rcs_gain) * smooth_k
+		_drone_gain += (target_drone - _drone_gain) * smooth_k
+
+		var out := 0.0
+		# 1. Main thruster + boost: infinite atonal two-stage low-passed 17-bit LFSR rumble
+		if _thr_gain > 0.0001:
+			_thr_n_phase += thr_clk_step
+			if _thr_n_phase >= 1.0:
+				_thr_n_phase -= 1.0
+				var bt := ((_lfsr_thr >> 0) ^ (_lfsr_thr >> 5)) & 1
+				_lfsr_thr = (_lfsr_thr >> 1) | (bt << 16)
+				_thr_n_hold = 1.0 if (_lfsr_thr & 1) == 1 else -1.0
+			_thr_lp1 += (_thr_n_hold - _thr_lp1) * thr_lp_k
+			_thr_lp2 += (_thr_lp1 - _thr_lp2) * thr_lp_k
+			out += _thr_lp2 * 2.1 * _thr_gain
+
+		# 2. Cold-gas RCS: infinite airy high-passed 17-bit LFSR pressurized gas hiss
+		if _rcs_gain > 0.0001:
+			_rcs_n_phase += rcs_clk_step
+			if _rcs_n_phase >= 1.0:
+				_rcs_n_phase -= 1.0
+				var br := ((_lfsr_rcs >> 0) ^ (_lfsr_rcs >> 5)) & 1
+				_lfsr_rcs = (_lfsr_rcs >> 1) | (br << 16)
+				_rcs_n_hold = 1.0 if (_lfsr_rcs & 1) == 1 else -1.0
+			_rcs_hp = 0.72 * (_rcs_hp + _rcs_n_hold - _rcs_prev)
+			_rcs_prev = _rcs_n_hold
+			out += clampf(_rcs_hp, -1.0, 1.0) * _rcs_gain
+
+		# 3. Hyperspace transit drone: continuous detuned dual sine bass + subtle tunnel wind
+		if _drone_gain > 0.0001:
+			_drone_p1 += drone_d1
+			if _drone_p1 >= 1.0: _drone_p1 -= 1.0
+			_drone_p2 += drone_d2
+			if _drone_p2 >= 1.0: _drone_p2 -= 1.0
+			_drone_p3 += drone_d3
+			if _drone_p3 >= 1.0: _drone_p3 -= 1.0
+			var d_osc := sin(_drone_p1 * TAU) * 0.42 + sin(_drone_p2 * TAU) * 0.38 + sin(_drone_p3 * TAU) * 0.20
+			out += d_osc * _drone_gain
+
+		var s := clampf(out, -0.95, 0.95)
+		_live_audio_pb.push_frame(Vector2(s, s))
 
 func get_speed() -> float:
 	return velocity.length()
 
 func get_boost_strength() -> float:
-	if _boost_timer <= 0.0:
-		return 0.0
-	var elapsed := boost_duration - _boost_timer
-	var ramp_in := smoothstep(0.0, 0.25, elapsed)
-	var ramp_out := smoothstep(0.0, 0.45, _boost_timer)
-	return minf(ramp_in, ramp_out)
+	return _boost_strength
 
 func is_boosting() -> bool:
-	return _boost_timer > 0.0
+	return _boost_strength > 0.05
 
 func get_boost_cooldown() -> float:
 	return _boost_cooldown_timer
 
+func is_warping() -> bool:
+	return _jump_timer > 0.0 or _jump_holding
+
+func get_jump_arm_progress() -> float:
+	if not _jump_arming:
+		return 0.0
+	return clampf(_jump_arm_timer / maxf(jump_arm_duration, 0.05), 0.0, 1.0)
+
 func get_jump_streak() -> float:
+	if _jump_holding:
+		return 1.0
 	if _jump_timer <= 0.0:
 		return 0.0
 	var u := 1.0 - (_jump_timer / jump_duration)
@@ -316,11 +574,15 @@ func draw_vectorscope(r: VectorscopeRenderer, palette: VectorscopePalette, time_
 	var nozzle_cols := PackedColorArray()
 	var nozzle_segs := 24
 	var nozzle_col := plume_col if main_active else r.get_occluded_color(primary)
+	var arm_p := get_jump_arm_progress()
+	if arm_p > 0.0:
+		nozzle_col = nozzle_col.lerp(palette.text, arm_p * 0.9)
 	for i in range(nozzle_segs):
 		var ang: float = TAU * float(i) / float(nozzle_segs)
 		nozzle_pts.append(xf * (nozzle_center + Vector3(cos(ang) * nozzle_radius, sin(ang) * nozzle_radius, 0.0)))
 		nozzle_cols.append(nozzle_col)
-	r.add_polyline_3d(nozzle_pts, nozzle_cols, true, (1.15 if boost_active else 0.85) if main_active else 0.65, 0.0, 0.55, 0.0, 1.0, 0.0, Transform3D.IDENTITY, true)
+	var nozzle_w := (1.15 if boost_active else 0.85) if main_active else lerpf(0.65, 1.35, arm_p)
+	r.add_polyline_3d(nozzle_pts, nozzle_cols, true, nozzle_w, 0.0, 0.55, 0.0, 1.0, 0.0, Transform3D.IDENTITY, true)
 
 	if main_active:
 		var boost_taper := get_boost_strength()
@@ -517,10 +779,9 @@ func _setup_input_map() -> void:
 	_ensure_joy_axis("brake", JOY_AXIS_TRIGGER_LEFT, 1.0)
 
 	_ensure_key_action("jump", [KEY_V])
-	_ensure_joy_button("jump", JOY_BUTTON_X)
+	_ensure_joy_button("jump", JOY_BUTTON_LEFT_STICK)
 
 	_ensure_key_action("boost", [KEY_SPACE])
-	_ensure_joy_button("boost", JOY_BUTTON_A)
 	_ensure_joy_axis("boost", JOY_AXIS_TRIGGER_RIGHT, 1.0)
 
 func _ensure_key_action(action: StringName, keys: Array) -> void:

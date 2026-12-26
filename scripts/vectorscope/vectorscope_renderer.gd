@@ -90,6 +90,10 @@ func is_camera_mode() -> bool:
 	return _camera_mode
 
 
+func get_camera_world_pos() -> Vector3:
+	return _cam_xform.origin
+
+
 ## Returns a signed facing value (>0 front-facing, <0 back-facing, normalized to -1..1).
 func face_facing_dot(face_center_world: Vector3, face_normal_world: Vector3) -> float:
 	var n := face_normal_world.normalized()
@@ -121,6 +125,10 @@ static func make_occluded_color(color: Color, brightness: float = 0.34, alpha_mu
 	var v: float = clampf(color.v * brightness, 0.0, 1.0)
 	var out := Color.from_hsv(h, s, v, color.a * alpha_mult)
 	return out
+
+
+func get_segment_count() -> int:
+	return _vert_count >> 2
 
 
 func get_beam_material() -> ShaderMaterial:
@@ -554,20 +562,23 @@ func _emit_quad_2d(
 	_colors.append(cb)
 	_colors.append(cb)
 
+	# Zero-allocation direct appends (avoids allocating 3 temporary Array objects per segment!)
 	# CUSTOM0: (progress, dash_freq, cap_ratio, dash_duty)
-	_custom0.append_array([prog_a, dash_freq, cap_ratio, dash_duty])
-	_custom0.append_array([prog_a, dash_freq, cap_ratio, dash_duty])
-	_custom0.append_array([prog_b, dash_freq, cap_ratio, dash_duty])
-	_custom0.append_array([prog_b, dash_freq, cap_ratio, dash_duty])
+	_custom0.append(prog_a); _custom0.append(dash_freq); _custom0.append(cap_ratio); _custom0.append(dash_duty)
+	_custom0.append(prog_a); _custom0.append(dash_freq); _custom0.append(cap_ratio); _custom0.append(dash_duty)
+	_custom0.append(prog_b); _custom0.append(dash_freq); _custom0.append(cap_ratio); _custom0.append(dash_duty)
+	_custom0.append(prog_b); _custom0.append(dash_freq); _custom0.append(cap_ratio); _custom0.append(dash_duty)
 
 	# CUSTOM1: (trim_end, depth_t, cap_coord_z, dash_phase)
-	_custom1.append_array([trim_end, depth_t_a, -z_ext, dash_phase])
-	_custom1.append_array([trim_end, depth_t_a, -z_ext, dash_phase])
-	_custom1.append_array([trim_end, depth_t_b, z_ext, dash_phase])
-	_custom1.append_array([trim_end, depth_t_b, z_ext, dash_phase])
+	_custom1.append(trim_end); _custom1.append(depth_t_a); _custom1.append(-z_ext); _custom1.append(dash_phase)
+	_custom1.append(trim_end); _custom1.append(depth_t_a); _custom1.append(-z_ext); _custom1.append(dash_phase)
+	_custom1.append(trim_end); _custom1.append(depth_t_b); _custom1.append(z_ext); _custom1.append(dash_phase)
+	_custom1.append(trim_end); _custom1.append(depth_t_b); _custom1.append(z_ext); _custom1.append(dash_phase)
 
-	_indices.append_array([
-		idx_base, idx_base + 1, idx_base + 2,
-		idx_base, idx_base + 2, idx_base + 3,
-	])
+	_indices.append(idx_base)
+	_indices.append(idx_base + 1)
+	_indices.append(idx_base + 2)
+	_indices.append(idx_base)
+	_indices.append(idx_base + 2)
+	_indices.append(idx_base + 3)
 	_vert_count += 4

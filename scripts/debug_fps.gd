@@ -35,7 +35,7 @@ func _ready() -> void:
 	_panel.anchor_right = 1.0
 	_panel.anchor_top = 1.0
 	_panel.anchor_bottom = 1.0
-	_panel.offset_left = -168
+	_panel.offset_left = -196
 	_panel.offset_right = -16
 	_panel.offset_top = -76
 	_panel.offset_bottom = -16
@@ -93,7 +93,10 @@ func _process(delta: float) -> void:
 			_samples[i] = _samples[i + 1]
 		_samples[SAMPLE_COUNT - 1] = fps
 		var ms := 1000.0 / maxf(fps, 1.0)
-		_fps_label.text = "FPS %3d | %4.1fms" % [int(fps), ms]
+		var segs := 0
+		if _world and _world.has_method("get_segment_count"):
+			segs = int(_world.get_segment_count())
+		_fps_label.text = "FPS %3d | %4.1fms | %d" % [int(fps), ms, segs]
 		var line_col := Color(0.0, 0.79, 0.59, 0.95)
 		if fps < 30.0:
 			line_col = Color(1.0, 0.35, 0.0, 0.95)

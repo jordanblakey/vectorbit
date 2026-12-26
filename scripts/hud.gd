@@ -12,8 +12,18 @@ var _hint_label: Label
 var _banner_label: Label
 var _banner_timer: float = 0.0
 var _banner_duration: float = 2.4
+var _pause_menu: VBoxContainer
+var _pause_main_box: VBoxContainer
+var _pause_settings_box: VBoxContainer
+var _settings_btn: Button
+var _music_btn: Button
+var _sfx_btn: Button
+var _back_btn: Button
+var _in_pause_settings: bool = false
+var _was_paused: bool = false
 
 func _ready() -> void:
+	_ensure_ui_gamepad_bindings()
 	if ship_path != NodePath():
 		_ship = get_node_or_null(ship_path)
 	if world_path != NodePath():
@@ -53,12 +63,12 @@ func _ready() -> void:
 		"GAMEPAD (6DOF)",
 		"  RT / LT: BOOST / BRAKE | LB / RB: ROLL",
 		"  L-STICK: THRUST / STRAFE | R-STICK: PITCH / YAW",
-		"  Y / B: UP / DOWN | X: JUMP | START: PAUSE",
+		"  Y / B: UP / DOWN | L3: JUMP | START: PAUSE",
 		"",
 		"KEYBOARD + MOUSE",
 		"  WASD: THRUST / STRAFE | E/Q: UP/DOWN | Z/C: ROLL",
 		"  ARROWS OR MOUSE: PITCH / YAW | SPACE: BOOST | SHIFT: BRAKE | V: JUMP",
-		"  P: PAUSE | M: MUTE | N: NEXT TRACK | R: RESET | TAB: PALETTE",
+		"  P: PAUSE | M: MUTE | N: NEXT TRACK | R: RESET",
 	])
 	top_left.add_child(_controls_label)
 
@@ -82,6 +92,139 @@ func _ready() -> void:
 	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner_label.visible = false
 	margin.add_child(_banner_label)
+
+	# Minimal pure-vector pause menu positioned below the vectorscope PAUSED title
+	_pause_menu = VBoxContainer.new()
+	_pause_menu.anchor_left = 0.5
+	_pause_menu.anchor_right = 0.5
+	_pause_menu.anchor_top = 0.56
+	_pause_menu.anchor_bottom = 0.56
+	_pause_menu.offset_left = -110
+	_pause_menu.offset_right = 110
+	_pause_menu.offset_top = 0
+	_pause_menu.offset_bottom = 140
+	_pause_menu.visible = false
+	add_child(_pause_menu)
+
+	_pause_main_box = VBoxContainer.new()
+	_pause_main_box.add_theme_constant_override("separation", 10)
+	_pause_menu.add_child(_pause_main_box)
+
+	_settings_btn = _make_vector_button("SETTINGS", mono_font)
+	_settings_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		_set_pause_submenu(true)
+	)
+	_pause_main_box.add_child(_settings_btn)
+
+	_pause_settings_box = VBoxContainer.new()
+	_pause_settings_box.add_theme_constant_override("separation", 10)
+	_pause_settings_box.visible = false
+	_pause_menu.add_child(_pause_settings_box)
+
+	_music_btn = _make_vector_button("MUSIC: ON", mono_font)
+	_music_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		if _world and _world.has_method("set_music_enabled"):
+			_world.set_music_enabled(not _world.is_music_enabled())
+	)
+	_pause_settings_box.add_child(_music_btn)
+
+	_sfx_btn = _make_vector_button("SFX: ON", mono_font)
+	_sfx_btn.pressed.connect(func() -> void:
+		if _world and _world.has_method("set_sfx_enabled"):
+			var next_on: bool = not _world.is_sfx_enabled()
+			_world.set_sfx_enabled(next_on)
+			if next_on:
+				_play_ui_sfx("ui_click")
+	)
+	_pause_settings_box.add_child(_sfx_btn)
+
+	_back_btn = _make_vector_button("BACK", mono_font)
+	_back_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_back")
+		_set_pause_submenu(false)
+	)
+	_pause_settings_box.add_child(_back_btn)
+
+func _play_ui_sfx(id: String) -> void:
+	if _world and _world.has_method("play_sfx"):
+		_world.play_sfx(id, -11.0)
+
+func _ensure_ui_gamepad_bindings() -> void:
+	for pair in [
+		["ui_accept", JOY_BUTTON_A],
+		["ui_cancel", JOY_BUTTON_B],
+		["ui_up", JOY_BUTTON_DPAD_UP],
+		["ui_down", JOY_BUTTON_DPAD_DOWN],
+	]:
+		var action: StringName = pair[0]
+		var btn_idx: JoyButton = pair[1]
+		if not InputMap.has_action(action):
+			continue
+		var ev := InputEventJoypadButton.new()
+		ev.button_index = btn_idx
+		if not InputMap.action_has_event(action, ev):
+			InputMap.action_add_event(action, ev)
+
+func _set_pause_submenu(in_settings: bool) -> void:
+	_in_pause_settings = in_settings
+	if _pause_main_box:
+		_pause_main_box.visible = not in_settings
+	if _pause_settings_box:
+		_pause_settings_box.visible = in_settings
+	_focus_active_pause_btn()
+
+func _input(event: InputEvent) -> void:
+	var paused: bool = _world != null and _world.has_method("is_paused") and _world.is_paused()
+	if not paused:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		if _in_pause_settings:
+			_play_ui_sfx("ui_back")
+			_set_pause_submenu(false)
+		elif _world and _world.has_method("resume_game"):
+			_world.resume_game()
+		get_viewport().set_input_as_handled()
+
+func _focus_active_pause_btn() -> void:
+	if _in_pause_settings:
+		if _music_btn:
+			_music_btn.grab_focus()
+	else:
+		if _settings_btn:
+			_settings_btn.grab_focus()
+
+func _make_vector_button(label_text: String, font: Font) -> Button:
+	var btn := Button.new()
+	btn.text = label_text
+	btn.custom_minimum_size = Vector2(220, 34)
+	btn.focus_mode = Control.FOCUS_ALL
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	if font:
+		btn.add_theme_font_override("font", font)
+	btn.add_theme_font_size_override("font_size", 13)
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.02, 0.04, 0.06, 0.45)
+	normal.border_color = Color(0.0, 0.85, 0.72, 0.7)
+	normal.set_border_width_all(1)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.0, 0.35, 0.32, 0.45)
+	hover.border_color = Color(0.85, 1.0, 0.98, 0.95)
+	var pressed := hover.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.0, 0.55, 0.48, 0.55)
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("focus", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_color_override("font_color", Color(0.85, 1.0, 0.98, 0.95))
+	btn.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0, 1.0))
+	btn.focus_entered.connect(func() -> void:
+		if _world and _world.has_method("is_paused") and _world.is_paused():
+			_play_ui_sfx("ui_move")
+	)
+	btn.add_theme_color_override("font_focus_color", Color(1.0, 1.0, 1.0, 1.0))
+	return btn
 
 func show_banner(text: String, duration: float = 2.4) -> void:
 	if not _banner_label:
@@ -122,22 +265,41 @@ func _process(delta: float) -> void:
 		else:
 			var dist: float = _world.get_distance_to_next_gate()
 			gate_str = "  |  GATE %d/%d (%.0fm)" % [gp.x + 1, gp.y, dist]
-	var boost_str := ""
-	if _ship.has_method("is_boosting"):
-		if _ship.is_boosting():
-			boost_str = "  |  BOOST!"
+	var status_str := ""
+	if _ship.has_method("get_jump_arm_progress"):
+		var arm_p: float = _ship.get_jump_arm_progress()
+		if _ship.has_method("is_warping") and _ship.is_warping():
+			status_str = "  |  HYPERSPACE"
+		elif arm_p > 0.0:
+			status_str = "  |  PRIMING WARP DRIVE %d%%" % int(round(arm_p * 100.0))
 		else:
-			var cd: float = _ship.get_boost_cooldown()
-			boost_str = "  |  BOOST %.1fs" % cd if cd > 0.05 else "  |  BOOST READY"
+			var jcd: float = _ship.get_jump_cooldown() if _ship.has_method("get_jump_cooldown") else 0.0
+			status_str = "  |  WARP %.1fs" % jcd if jcd > 0.05 else "  |  WARP READY"
+	if _ship.has_method("is_boosting") and _ship.is_boosting():
+		status_str += "  |  BOOST!"
 	var time_str := ""
 	if _world and _world.has_method("get_run_time"):
 		var rt: float = _world.get_run_time()
 		var bt: float = _world.get_best_time()
 		var bt_text := "%.2fs" % bt if bt > 0.0 else "--.--"
 		time_str = "  |  TIME %05.2fs  |  BEST %s" % [rt, bt_text]
-	_stats_label.text = "SPD %04.1f  |  %s%s%s%s" % [spd, pal_name.to_upper(), gate_str, boost_str, time_str]
+	_stats_label.text = "SPD %04.1f  |  %s%s%s%s" % [spd, pal_name.to_upper(), gate_str, status_str, time_str]
+
+	var paused: bool = _world != null and _world.has_method("is_paused") and _world.is_paused()
+	if not paused:
+		_in_pause_settings = false
+	if _pause_menu:
+		_pause_menu.visible = paused
+		if paused:
+			if not _was_paused:
+				_set_pause_submenu(false)
+			if _music_btn and _world.has_method("is_music_enabled"):
+				_music_btn.text = "MUSIC: ON" if _world.is_music_enabled() else "MUSIC: OFF"
+			if _sfx_btn and _world.has_method("is_sfx_enabled"):
+				_sfx_btn.text = "SFX: ON" if _world.is_sfx_enabled() else "SFX: OFF"
+	_was_paused = paused
 
 	if _ship.has_method("is_mouse_captured") and _ship.is_mouse_captured():
 		_hint_label.text = "MOUSE LOOK ACTIVE - ESC TO RELEASE"
 	else:
-		_hint_label.text = "CLICK TO CAPTURE MOUSE LOOK  |  TAB TO CYCLE PALETTE"
+		_hint_label.text = "CLICK TO CAPTURE MOUSE LOOK"
