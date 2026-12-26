@@ -454,7 +454,7 @@ func _get_target_vp_size() -> Vector2i:
 			raw = r
 	# Cap internal SubViewport height to prevent WebGL2/HiDPI fullscreen fill-rate cliffs
 	# (RGBA16F HDR + CRT mipmap bloom scales quadratically with pixel count).
-	var max_h := 720 if OS.has_feature("web") else 1080
+	var max_h := 1080
 	if raw.y > max_h:
 		var scale := float(max_h) / float(raw.y)
 		return Vector2i(maxi(1, int(round(raw.x * scale))), max_h)
@@ -1335,13 +1335,13 @@ func _curve_lod_segments(world_pos: Vector3, radius: float, max_segs: int = 64) 
 	var vp_h := get_viewport().get_visible_rect().size.y
 	var focal_px := (vp_h * 0.5) / maxf(tan(deg_to_rad(fov * 0.5)), 0.001)
 	var px_radius := (radius / dist) * focal_px
-	if px_radius > 95.0:
+	if px_radius > 55.0:
 		return max_segs
-	if px_radius > 38.0:
+	if px_radius > 22.0:
+		return mini(max_segs, 48)
+	if px_radius > 9.0:
 		return mini(max_segs, 36)
-	if px_radius > 14.0:
-		return mini(max_segs, 20)
-	return mini(max_segs, 12)
+	return mini(max_segs, 24)
 
 func _draw_landmark_list(list: Array[Dictionary]) -> void:
 	for lm in list:
