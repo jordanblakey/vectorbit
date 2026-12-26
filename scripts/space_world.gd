@@ -5,8 +5,11 @@ extends Node3D
 ##   - Applies the CRT post-process overlay (bloom lift, aberration, scanlines, grain).
 ##   - Press Tab to live-cycle through all 4 studio palettes.
 
-@export var star_count: int = 260
+@export var star_count: int = 2000
 @export var star_radius: float = 220.0
+@export_range(0.2, 2.0, 0.05) var star_intensity: float = 1.1
+@export_range(0.0, 1.0, 0.05) var star_variance: float = 0.6
+@export_range(0.0, 1.0, 0.05) var star_color_variance: float = 0.4
 @export_range(0.0, 0.96, 0.01) var persistence: float = 0.0
 
 @onready var _ship: Node3D = $Ship
@@ -31,6 +34,8 @@ var _active_palette: VectorscopePalette
 var _time: float = 0.0
 var _stars: Array[Vector3] = []
 var _star_sizes: Array[float] = []
+var _star_seeds: Array[float] = []
+var _star_color_seeds: Array[float] = []
 var _landmarks: Array[Dictionary] = []
 var _gates: Array[Dictionary] = []
 var _next_gate_idx: int = 0
@@ -287,6 +292,11 @@ func reset_look_defaults() -> void:
 	_palettes = VectorscopePalette.get_builtins()
 	_active_palette = _palettes[_palette_idx]
 	persistence = 0.0
+	star_count = 2000
+	star_intensity = 1.1
+	star_variance = 0.6
+	star_color_variance = 0.4
+	_init_stars()
 	_configure_shaders()
 	_apply_palette()
 
@@ -391,9 +401,9 @@ func _configure_shaders() -> void:
 		var cm := _crt_overlay.material as ShaderMaterial
 		cm.set_shader_parameter("scanline_strength", 0.0)
 		cm.set_shader_parameter("scanline_density", 360.0)
-		cm.set_shader_parameter("aberration", 0.003)
+		cm.set_shader_parameter("aberration", 0.002)
 		cm.set_shader_parameter("grain_strength", 0.08)
-		cm.set_shader_parameter("bloom_lift", 0.5)
+		cm.set_shader_parameter("bloom_lift", 0.51)
 		cm.set_shader_parameter("vignette_strength", 0.85)
 
 func _apply_palette() -> void:
@@ -439,10 +449,10 @@ func _process(delta: float) -> void:
 				var nxt: Dictionary = _banner_queue.pop_front()
 				_show_vector_banner(nxt["text"], float(nxt["duration"]), false)
 
-	_renderer.begin_camera_frame(vp_size, cam_xform, fov, 0.6, 360.0, _time, scale_factor)
+	_renderer.begin_camera_frame(vp_size, cam_xform, fov, 1.2, 360.0, _time, scale_factor)
 
 	_draw_reference_grid()
-	_draw_starfield()
+	_draw_starfield(cam_xform)
 	_draw_gates()
 	_draw_landmarks()
 	_ship.draw_vectorscope(_renderer, _active_palette, _time)
@@ -550,11 +560,17 @@ func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg:
 		0.0
 	)
 
+func set_star_count(count: int) -> void:
+	star_count = clampi(count, 20, 3500)
+	_init_stars()
+
 func _init_stars() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4242
 	_stars.clear()
 	_star_sizes.clear()
+	_star_seeds.clear()
+	_star_color_seeds.clear()
 	for i in range(star_count):
 		var dir := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
 		if dir.length_squared() < 0.001:
@@ -562,6 +578,8 @@ func _init_stars() -> void:
 		dir = dir.normalized()
 		_stars.append(dir * rng.randf_range(star_radius * 0.45, star_radius))
 		_star_sizes.append(rng.randf_range(0.18, 0.52))
+		_star_seeds.append(rng.randf())
+		_star_color_seeds.append(rng.randf())
 
 func _init_landmarks() -> void:
 	# 10-gate sweeping 3D precision flight course stretching far into space
@@ -752,7 +770,7 @@ func _draw_reference_grid() -> void:
 		_renderer.add_segment_3d(Vector3(-half, y, x), Vector3(half, y, x), col, col, 0.42, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.85)
 		x += step
 
-func _draw_starfield() -> void:
+func _draw_starfield(cam_xform: Transform3D) -> void:
 	var ship_pos := _ship.global_position
 	var col_base := _active_palette.text
 	col_base.a = 0.72
@@ -765,6 +783,18 @@ func _draw_starfield() -> void:
 
 	var tail_col := _active_palette.secondary
 	tail_col.a = 0.12
+
+	var cam_inv := cam_xform.affine_inverse()
+	var vp_size := get_viewport().get_visible_rect().size
+	var win := get_window()
+	if win and win.size.x > 0 and win.size.y > 0:
+		vp_size = Vector2(win.size)
+	var center := vp_size * 0.5
+	var fov := 72.0
+	var cam: Camera3D = _ship.get_camera()
+	if cam:
+		fov = cam.fov
+	var focal_px := (vp_size.y * 0.5) / maxf(tan(deg_to_rad(fov * 0.5)), 0.001)
 
 	for i in range(_stars.size()):
 		var p := ship_pos + _stars[i]
@@ -782,11 +812,45 @@ func _draw_starfield() -> void:
 				tail_col, head_col, lerpf(0.55, 1.25, streak), 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0
 			)
 		else:
-			_renderer.add_segment_3d(
-				p + Vector3(-s, 0.0, 0.0),
-				p + Vector3(s, 0.0, 0.0),
-				col_base, col_base, 0.55, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.65
+			# Project star directly to 2D for true round phosphor dots with wide magnitude variance.
+			var local_p := cam_inv * p
+			var z_fwd := -local_p.z
+			if z_fwd < 2.0:
+				continue
+			var sx := center.x + (local_p.x / z_fwd) * focal_px
+			var sy := center.y - (local_p.y / z_fwd) * focal_px
+			if sx < -20.0 or sx > vp_size.x + 20.0 or sy < -20.0 or sy > vp_size.y + 20.0:
+				continue
+
+			var v_seed: float = _star_seeds[i] if i < _star_seeds.size() else 0.5
+			# Astronomical power-law curve: many faint stars, fewer medium, rare bright hero stars
+			var mag := pow(v_seed, 2.6)
+			var bright_var := lerpf(1.0, lerpf(0.14, 1.0, mag), star_variance)
+			var width_var := lerpf(2.8, lerpf(1.9, 6.2, mag), star_variance)
+			var base_tint := _active_palette.text
+			if star_color_variance > 0.01:
+				var c_seed: float = _star_color_seeds[i] if i < _star_color_seeds.size() else 0.5
+				var target_tint := _active_palette.text
+				if c_seed < 0.28:
+					target_tint = _active_palette.secondary # Electric cobalt blue stars
+				elif c_seed < 0.50:
+					target_tint = _active_palette.quaternary # Phosphor mint-teal stars
+				elif c_seed < 0.72:
+					target_tint = Color(1.0, 0.90, 0.72) # Warm G/K-type stars
+				elif c_seed < 0.88:
+					target_tint = _active_palette.accent # Neon amber-orange giant stars
+				else:
+					target_tint = _active_palette.primary.lerp(_active_palette.secondary, 0.45) # Violet-blue stars
+				base_tint = _active_palette.text.lerp(target_tint, star_color_variance)
+			var hdr_bright := clampf(star_intensity * bright_var, 0.04, 1.65)
+			var star_col := Color(
+				base_tint.r * hdr_bright,
+				base_tint.g * hdr_bright,
+				base_tint.b * hdr_bright,
+				clampf(hdr_bright, 0.08, 1.0)
 			)
+			var sp := Vector2(sx, sy)
+			_renderer.add_segment_2d(sp, sp + Vector2(0.12, 0.0), star_col, width_var)
 
 func _draw_landmarks() -> void:
 	for lm in _landmarks:

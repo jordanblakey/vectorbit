@@ -206,6 +206,14 @@ func _build_ui() -> void:
 	_add_slider(vbox, "jump_duration", "Jump Duration", 0.2, 2.5, 0.05, mono_font)
 	_add_slider(vbox, "jump_exponent", "Jump Exponent", 2.0, 24.0, 0.5, mono_font)
 
+	# Starfield knobs
+	_add_divider(vbox)
+	_add_header(vbox, "STARFIELD", mono_font, 11)
+	_add_slider(vbox, "star_count", "Star Count", 40.0, 3000.0, 20.0, mono_font)
+	_add_slider(vbox, "star_intensity", "Star Intensity", 0.2, 2.2, 0.05, mono_font)
+	_add_slider(vbox, "star_variance", "Star Variance", 0.0, 1.0, 0.05, mono_font)
+	_add_slider(vbox, "star_color_variance", "Star Color Variance", 0.0, 1.0, 0.05, mono_font)
+
 	# Action buttons
 	_add_divider(vbox)
 	var btn_row := HBoxContainer.new()
@@ -366,6 +374,12 @@ func _sync_from_world() -> void:
 		_set_slider_val("jump_duration", float(_ship.get("jump_duration")))
 		_set_slider_val("jump_exponent", float(_ship.get("jump_exponent")))
 
+	if _world:
+		_set_slider_val("star_count", float(_world.get("star_count")))
+		_set_slider_val("star_intensity", float(_world.get("star_intensity")))
+		_set_slider_val("star_variance", float(_world.get("star_variance")))
+		_set_slider_val("star_color_variance", float(_world.get("star_color_variance")))
+
 	_syncing = false
 
 func _set_slider_val(key: String, v: float) -> void:
@@ -420,6 +434,14 @@ func _on_slider_changed(key: String, v: float) -> void:
 			if _ship: _ship.set("jump_duration", v)
 		"jump_exponent":
 			if _ship: _ship.set("jump_exponent", v)
+		"star_count":
+			if _world.has_method("set_star_count"): _world.set_star_count(int(v))
+		"star_intensity":
+			_world.set("star_intensity", v)
+		"star_variance":
+			_world.set("star_variance", v)
+		"star_color_variance":
+			_world.set("star_color_variance", v)
 		"bloom_lift", "aberration", "grain_strength", "scanline_strength", "vignette_strength":
 			if cm: cm.set_shader_parameter(key, v)
 

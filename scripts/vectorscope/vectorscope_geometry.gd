@@ -103,7 +103,9 @@ static func draw_orbit_ellipse(
 		var a: float = start_angle + arc_span * t
 		pts.append(Vector3(cos(a) * rx, 0.0, sin(a) * rz))
 		cols.append(color)
-	r.add_polyline_3d(pts, cols, is_closed, width_mult, dash_freq, dash_duty, dash_phase, trim_end, 0.88, xform, true)
+	# Use depth_fade_strength = 0.0 so distant gate rings don't get crushed to invisible by back_dim_strength;
+	# VectorscopeRenderer's screen-space overlap compensation handles distant brightness uniformly.
+	r.add_polyline_3d(pts, cols, is_closed, width_mult, dash_freq, dash_duty, dash_phase, trim_end, 0.0, xform, true)
 
 
 ## Draws an extruded geometric prism ribbon arc (inspired by the magenta outer arc

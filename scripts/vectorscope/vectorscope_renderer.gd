@@ -382,8 +382,21 @@ func _add_segment_camera_3d(
 	var final_ca := Color(ca_out.r, ca_out.g, ca_out.b, ca_out.a * da)
 	var final_cb := Color(cb_out.r, cb_out.g, cb_out.b, cb_out.a * db)
 
-	var wa: float = base_line_width * width_mult * clamp(14.0 / max(za, 4.0), 0.52, 1.65)
-	var wb: float = base_line_width * width_mult * clamp(14.0 / max(zb, 4.0), 0.52, 1.65)
+	var wa: float = base_line_width * width_mult * clamp(28.0 / max(za, 6.0), 0.72, 2.2)
+	var wb: float = base_line_width * width_mult * clamp(28.0 / max(zb, 6.0), 0.72, 2.2)
+
+	# Compensate for additive blending blowout when distant multi-edge polyhedra collapse
+	# into a few pixels — WITHOUT punishing high-segment smooth curves (like gate rings),
+	# whose individual segments are tiny even when the ring itself is large on screen.
+	var avg_z: float = (za + zb) * 0.5
+	var dist_atten: float = 1.0 - smoothstep(140.0, 520.0, avg_z) * 0.52
+	var energy_comp: float = dist_atten
+	if not smooth_join:
+		var seg_len_px: float = s2a.distance_to(s2b)
+		var px_atten: float = smoothstep(0.5, 14.0, seg_len_px)
+		energy_comp *= lerpf(0.26, 1.0, px_atten)
+	final_ca.a *= energy_comp
+	final_cb.a *= energy_comp
 
 	_emit_quad_2d(
 		s2a, s2b, final_ca, final_cb, wa, wb,
@@ -504,9 +517,9 @@ func _emit_quad_2d(
 	var tangent: Vector2 = dir / seg_len
 	var normal := Vector2(-tangent.y, tangent.x)
 
-	# Scale the minimum pixel floor by _scale_factor so thin lines (e.g. 1.5 at 720p)
-	# have the exact same visual thickness and brightness at 1080p, 1440p, and 4K.
-	var min_half_w: float = 2.15 * max(_scale_factor, 0.25)
+	# Scale the minimum pixel floor by _scale_factor so thin lines remain visible at any resolution
+	# without clamping all nearby shapes to the exact same width.
+	var min_half_w: float = 1.35 * max(_scale_factor, 0.25)
 	var half_wa: float = max(wa, min_half_w)
 	var half_wb: float = max(wb, min_half_w)
 	var half_avg: float = (half_wa + half_wb) * 0.5
