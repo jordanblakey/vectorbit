@@ -36,6 +36,9 @@ var _gates: Array[Dictionary] = []
 var _next_gate_idx: int = 0
 var _course_reset_timer: float = -1.0
 var _timer_running: bool = false
+var _run_start_usec: int = 0
+var _pause_start_usec: int = 0
+var _is_paused: bool = false
 var _run_time: float = 0.0
 var _best_time: float = -1.0
 const SAVE_PATH := "user://save.cfg"
@@ -75,6 +78,7 @@ func _draw_vector_banner(vp_size: Vector2, scale_factor: float) -> void:
 	)
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_palettes = VectorscopePalette.get_builtins()
 	_active_palette = _palettes[_palette_idx]
 	_load_best_time()
@@ -92,7 +96,33 @@ func _unhandled_input(event: InputEvent) -> void:
 			_active_palette = _palettes[_palette_idx]
 			_apply_palette()
 		elif event.keycode == KEY_R:
+			if _is_paused:
+				_set_paused(false)
 			reset_course()
+		elif event.keycode == KEY_P:
+			_set_paused(not _is_paused)
+		elif event.keycode == KEY_ESCAPE and not (_ship and _ship.is_mouse_captured()):
+			_set_paused(not _is_paused)
+	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
+		_set_paused(not _is_paused)
+
+func is_paused() -> bool:
+	return _is_paused
+
+func _set_paused(paused: bool) -> void:
+	if _is_paused == paused:
+		return
+	_is_paused = paused
+	get_tree().paused = paused
+	if _ship:
+		_ship.set("block_mouse_capture", paused)
+		if paused and _ship.has_method("release_mouse"):
+			_ship.release_mouse()
+	if _timer_running:
+		if paused:
+			_pause_start_usec = Time.get_ticks_usec()
+		else:
+			_run_start_usec += Time.get_ticks_usec() - _pause_start_usec
 
 func reset_course() -> void:
 	_reset_gates_only()
@@ -100,6 +130,9 @@ func reset_course() -> void:
 		_ship.global_position = Vector3.ZERO
 		_ship.transform.basis = Basis.IDENTITY
 		_ship.set("velocity", Vector3.ZERO)
+		_ship.set("_roll_velocity", 0.0)
+		_ship.set("_boost_timer", 0.0)
+		_ship.set("_boost_cooldown_timer", 0.0)
 		_prev_ship_pos = Vector3.ZERO
 		_has_prev_ship_pos = true
 	_show_vector_banner("GATES RESET", 3.7)
@@ -108,6 +141,7 @@ func _reset_gates_only() -> void:
 	_next_gate_idx = 0
 	_course_reset_timer = -1.0
 	_timer_running = false
+	_run_start_usec = 0
 	_run_time = 0.0
 	_gate_pulses.clear()
 	for g in _gates:
@@ -305,8 +339,14 @@ func _apply_palette() -> void:
 		_bg_rect.color = _active_palette.background
 		RenderingServer.set_default_clear_color(_active_palette.background)
 
+func _physics_process(delta: float) -> void:
+	if not _ship or _is_paused:
+		return
+	_update_gates(delta)
+
 func _process(delta: float) -> void:
-	_time += delta
+	if not _is_paused:
+		_time += delta
 	if not _renderer or not _ship or not _active_palette:
 		return
 
@@ -329,7 +369,6 @@ func _process(delta: float) -> void:
 	if cam:
 		fov = cam.fov
 
-	_update_gates(delta)
 	if _banner_timer > 0.0:
 		_banner_timer = maxf(0.0, _banner_timer - delta)
 
@@ -340,7 +379,23 @@ func _process(delta: float) -> void:
 	_draw_gates()
 	_draw_landmarks()
 	_ship.draw_vectorscope(_renderer, _active_palette, _time)
-	_draw_vector_banner(vp_size, scale_factor)
+	if _is_paused:
+		var p_col := _active_palette.text
+		p_col.a = 0.95
+		VectorscopeFont.draw_text_centered(
+			_renderer,
+			"PAUSED",
+			Vector2(vp_size.x * 0.5, vp_size.y * 0.44),
+			56.0 * scale_factor,
+			0.64,
+			0.30,
+			p_col,
+			1.15,
+			1.0,
+			0.0
+		)
+	else:
+		_draw_vector_banner(vp_size, scale_factor)
 
 	_renderer.end_frame()
 
@@ -427,49 +482,48 @@ func _init_landmarks() -> void:
 
 func _update_gates(delta: float) -> void:
 	if _timer_running:
-		_run_time += delta
+		_run_time = float(Time.get_ticks_usec() - _run_start_usec) / 1000000.0
 
 	var ship_pos := _ship.global_position
-	if _has_prev_ship_pos:
-		for i in range(_gates.size()):
-			var g: Dictionary = _gates[i]
-			if g["cleared"]:
-				continue
-			var g_pos: Vector3 = g["pos"]
-			var g_n: Vector3 = g["normal"]
-			var g_r: float = g["r"]
-			var d_prev: float = (_prev_ship_pos - g_pos).dot(g_n)
-			var d_curr: float = (ship_pos - g_pos).dot(g_n)
-			# Detect crossing the ring plane in either direction within generous radius
-			if d_prev * d_curr <= 0.0 and absf(d_curr - d_prev) > 0.0001:
-				var t: float = clampf(-d_prev / (d_curr - d_prev), 0.0, 1.0)
-				var hit_pos: Vector3 = _prev_ship_pos.lerp(ship_pos, t)
-				if hit_pos.distance_to(g_pos) <= g_r + 1.4:
-					g["cleared"] = true
-					g["flash"] = 1.0
-					# Start timer when crossing Gate 1
-					if i == 0 and not _timer_running:
-						_timer_running = true
-						_run_time = 0.0
-					_gate_pulses.append({
-						"pos": g_pos,
-						"basis": g["basis"],
-						"r": g_r,
-						"age": 0.0,
-						"duration": 0.65,
-					})
-					# Advance next-gate pointer cleanly
-					while _next_gate_idx < _gates.size() and _gates[_next_gate_idx]["cleared"]:
-						_next_gate_idx += 1
-					# Stop timer & check best time when all gates are cleared
-					if _next_gate_idx >= _gates.size():
-						_timer_running = false
-						if _best_time <= 0.0 or _run_time < _best_time:
-							_best_time = _run_time
-							_save_best_time()
-							_show_vector_banner("NEW BEST %.2f" % _run_time, 4.0)
-						else:
-							_show_vector_banner("TIME %.2f" % _run_time, 3.8)
+	# Check strictly the NEXT gate in sequence so gates can't be skipped or trigger a 0.00s best time
+	if _has_prev_ship_pos and _next_gate_idx < _gates.size():
+		var g: Dictionary = _gates[_next_gate_idx]
+		var g_pos: Vector3 = g["pos"]
+		var g_n: Vector3 = g["normal"]
+		var g_r: float = g["r"]
+		var d_prev: float = (_prev_ship_pos - g_pos).dot(g_n)
+		var d_curr: float = (ship_pos - g_pos).dot(g_n)
+		# Forward-only crossing check: approaching from behind the gate plane (d_prev < 0)
+		# and exiting forward (d_curr >= 0). Prevents flying through backwards from triggering 0.00s.
+		if d_prev < 0.0 and d_curr >= 0.0 and absf(d_curr - d_prev) > 0.0001:
+			var t: float = clampf(-d_prev / (d_curr - d_prev), 0.0, 1.0)
+			var hit_pos: Vector3 = _prev_ship_pos.lerp(ship_pos, t)
+			if hit_pos.distance_to(g_pos) <= g_r + 1.4:
+				g["cleared"] = true
+				g["flash"] = 1.0
+				# Start monotonic timer when crossing Gate 1
+				if _next_gate_idx == 0:
+					_timer_running = true
+					_run_start_usec = Time.get_ticks_usec()
+					_run_time = 0.0
+				_gate_pulses.append({
+					"pos": g_pos,
+					"basis": g["basis"],
+					"r": g_r,
+					"age": 0.0,
+					"duration": 0.65,
+				})
+				_next_gate_idx += 1
+				# Stop timer & check best time when crossing the final gate
+				if _next_gate_idx >= _gates.size():
+					_run_time = float(Time.get_ticks_usec() - _run_start_usec) / 1000000.0
+					_timer_running = false
+					if _run_time > 0.1 and (_best_time <= 0.0 or _run_time < _best_time):
+						_best_time = _run_time
+						_save_best_time()
+						_show_vector_banner("NEW BEST %.2f" % _run_time, 4.0)
+					else:
+						_show_vector_banner("TIME %.2f" % _run_time, 3.8)
 
 	_prev_ship_pos = ship_pos
 	_has_prev_ship_pos = true

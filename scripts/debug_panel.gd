@@ -19,6 +19,7 @@ var _sliders: Dictionary = {}
 var _value_labels: Dictionary = {}
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	if world_path != NodePath():
 		_world = get_node_or_null(world_path)
 	if ship_path != NodePath():
@@ -62,7 +63,7 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# Compact toggle button in top-right corner
+	# Compact pure-vector toggle button in top-right corner
 	_toggle_btn = Button.new()
 	_toggle_btn.text = "TWEAK (F1)"
 	_toggle_btn.anchor_left = 1.0
@@ -73,7 +74,9 @@ func _build_ui() -> void:
 	_toggle_btn.offset_bottom = 42
 	if mono_font:
 		_toggle_btn.add_theme_font_override("font", mono_font)
-	_toggle_btn.add_theme_font_size_override("font_size", 12)
+	_toggle_btn.add_theme_font_size_override("font_size", 11)
+	_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_apply_vector_button_style(_toggle_btn)
 	_toggle_btn.pressed.connect(func() -> void: _set_open(not _is_open))
 	root.add_child(_toggle_btn)
 
@@ -206,20 +209,24 @@ func _build_ui() -> void:
 	vbox.add_child(btn_row)
 
 	var copy_btn := Button.new()
-	copy_btn.text = "Copy JSON"
+	copy_btn.text = "COPY JSON"
 	copy_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if mono_font:
 		copy_btn.add_theme_font_override("font", mono_font)
 	copy_btn.add_theme_font_size_override("font_size", 11)
+	copy_btn.focus_mode = Control.FOCUS_NONE
+	_apply_vector_button_style(copy_btn)
 	copy_btn.pressed.connect(_copy_json_to_clipboard)
 	btn_row.add_child(copy_btn)
 
 	var reset_btn := Button.new()
-	reset_btn.text = "Reset"
+	reset_btn.text = "RESET"
 	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if mono_font:
 		reset_btn.add_theme_font_override("font", mono_font)
 	reset_btn.add_theme_font_size_override("font_size", 11)
+	reset_btn.focus_mode = Control.FOCUS_NONE
+	_apply_vector_button_style(reset_btn)
 	reset_btn.pressed.connect(_on_reset_pressed)
 	btn_row.add_child(reset_btn)
 
@@ -229,6 +236,29 @@ func _build_ui() -> void:
 	_status_label.add_theme_font_size_override("font_size", 11)
 	_status_label.add_theme_color_override("font_color", Color(0.55, 0.92, 0.85, 0.85))
 	vbox.add_child(_status_label)
+
+func _apply_vector_button_style(btn: Button) -> void:
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.035, 0.05, 0.067, 0.45)
+	normal.border_color = Color(0.0, 0.79, 0.59, 0.55)
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(0)
+
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.0, 0.79, 0.59, 0.14)
+	hover.border_color = Color(0.85, 1.0, 0.98, 0.92)
+
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.0, 0.79, 0.59, 0.28)
+	pressed.border_color = Color(0.85, 1.0, 0.98, 1.0)
+
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("focus", normal)
+	btn.add_theme_color_override("font_color", Color(0.85, 1.0, 0.98, 0.85))
+	btn.add_theme_color_override("font_hover_color", Color(0.95, 1.0, 1.0, 1.0))
+	btn.add_theme_color_override("font_pressed_color", Color(0.95, 1.0, 1.0, 1.0))
 
 func _add_header(parent: Node, text: String, font: Font, size: int) -> void:
 	var lbl := Label.new()

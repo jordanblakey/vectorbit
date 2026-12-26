@@ -54,12 +54,12 @@ func _ready() -> void:
 		"GAMEPAD (TWIN-STICK 6DOF)",
 		"  L-STICK: THRUST / STRAFE",
 		"  R-STICK: PITCH / YAW",
-		"  RT / LT: UP / DOWN | RB / LB: ROLL | A: BOOST | B: BRAKE",
+		"  RT / LT: UP / DOWN | RB / LB: ROLL | A: BOOST | B: BRAKE | START: PAUSE",
 		"",
 		"KEYBOARD + MOUSE",
 		"  WASD: THRUST / STRAFE | SPACE/SHIFT: UP/DOWN",
 		"  ARROWS OR MOUSE: PITCH / YAW | Q/E: ROLL | F: BOOST | X: BRAKE",
-		"  TAB: CYCLE PALETTE | R: RESET COURSE",
+		"  P: PAUSE | R: RESET COURSE | TAB: CYCLE PALETTE",
 	])
 	top_left.add_child(_controls_label)
 
