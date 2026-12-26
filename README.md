@@ -1,6 +1,8 @@
-# Vectorscope
+# Vectorbit
 
-An isometric space game built in **Godot 4.8** (`gl_compatibility`).
+A zero-G 6DOF vectorscope flight time-trial game built in **Godot 4.8** (`gl_compatibility`).
+
+**Play online / download:** [jordanblakey.itch.io/vectorbit](https://jordanblakey.itch.io/vectorbit)
 
 ## Running Locally
 

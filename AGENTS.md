@@ -1,4 +1,4 @@
-# Vectorscope — Agent Guidelines
+# Vectorbit — Agent Guidelines
 
 ## Build & Deployment Notes
 - Engine: **Godot 4.8-stable** (`gl_compatibility` renderer).

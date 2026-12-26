@@ -17,7 +17,7 @@ env:
   GODOT_VERSION: "4.8"
   GODOT_RELEASE: "4.8-stable"
   GODOT_TEMPLATES_DIR: "4.8.stable"
-  ITCH_TARGET: "jordanblakey/vectorscope-isometric-space-game"
+  ITCH_TARGET: "jordanblakey/vectorbit"
 
 jobs:
   build-and-deploy:

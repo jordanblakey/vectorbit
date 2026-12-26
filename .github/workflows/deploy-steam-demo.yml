@@ -110,7 +110,7 @@ jobs:
           "AppBuild"
           {
             "AppID" "REPLACE_WITH_BASE_APP_ID"
-            "Desc" "Vectorscope (${GITHUB_SHA::7})"
+            "Desc" "Vectorbit (${GITHUB_SHA::7})"
             "ContentRoot" "${GITHUB_WORKSPACE}/builds/windows"
             "BuildOutput" "${GITHUB_WORKSPACE}/builds/steampipe"
             "SetLive" "${SET_LIVE}"
@@ -136,7 +136,7 @@ jobs:
           "AppBuild"
           {
             "AppID" "REPLACE_WITH_DEMO_APP_ID"
-            "Desc" "Vectorscope Demo (${GITHUB_SHA::7})"
+            "Desc" "Vectorbit Demo (${GITHUB_SHA::7})"
             "ContentRoot" "${GITHUB_WORKSPACE}/builds/windows-demo"
             "BuildOutput" "${GITHUB_WORKSPACE}/builds/steampipe"
             "SetLive" "${SET_LIVE}"

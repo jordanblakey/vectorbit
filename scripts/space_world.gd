@@ -1,0 +1,600 @@
+extends Node3D
+## Orchestrates the Vectorscope phosphor-beam rendering pipeline:
+##   - Renders ship, waypoint rings, geometric landmarks, reference grid, and stars
+##     via VectorscopeRenderer + vectorscope_beam.gdshader.
+##   - Applies the CRT post-process overlay (bloom lift, aberration, scanlines, grain).
+##   - Press Tab to live-cycle through all 4 studio palettes.
+
+@export var star_count: int = 260
+@export var star_radius: float = 220.0
+@export_range(0.0, 0.96, 0.01) var persistence: float = 0.0
+
+@onready var _ship: Node3D = $Ship
+@onready var _bg_rect: ColorRect = $BackgroundLayer/Background
+@onready var _beam_vp: SubViewport = $BeamViewport
+@onready var _renderer: VectorscopeRenderer = $BeamViewport/VectorscopeRenderer
+@onready var _beam_display: TextureRect = $VectorscopeLayer/BeamDisplay
+@onready var _crt_overlay: ColorRect = $CRTLayer/CRTOverlay
+@onready var _hud: CanvasLayer = $HUD
+
+var _persist_vp_a: SubViewport
+var _persist_vp_b: SubViewport
+var _persist_mat_a: ShaderMaterial
+var _persist_mat_b: ShaderMaterial
+var _persist_flip: bool = false
+var _persist_was_active: bool = false
+var _last_vp_size: Vector2i = Vector2i.ZERO
+
+var _palettes: Array[VectorscopePalette] = []
+var _palette_idx: int = 0
+var _active_palette: VectorscopePalette
+var _time: float = 0.0
+var _stars: Array[Vector3] = []
+var _star_sizes: Array[float] = []
+var _landmarks: Array[Dictionary] = []
+var _gates: Array[Dictionary] = []
+var _next_gate_idx: int = 0
+var _course_reset_timer: float = -1.0
+var _timer_running: bool = false
+var _run_time: float = 0.0
+var _best_time: float = -1.0
+const SAVE_PATH := "user://save.cfg"
+var _prev_ship_pos: Vector3 = Vector3.ZERO
+var _has_prev_ship_pos: bool = false
+var _gate_pulses: Array[Dictionary] = []
+var _banner_text: String = ""
+var _banner_timer: float = 0.0
+var _banner_duration: float = 2.8
+
+func _show_vector_banner(text: String, duration: float = 2.8) -> void:
+	_banner_text = text
+	_banner_duration = maxf(duration, 0.8)
+	_banner_timer = _banner_duration
+
+func _draw_vector_banner(vp_size: Vector2, scale_factor: float) -> void:
+	if _banner_timer <= 0.0 or _banner_text.is_empty():
+		return
+	var elapsed := _banner_duration - _banner_timer
+	# Draw-on sweep (first 1.35s) -> hold -> forward draw-off erase (last 1.1s)
+	var draw_on := clampf(elapsed / 1.35, 0.0, 1.0)
+	var draw_off := 1.0 - clampf(_banner_timer / 1.1, 0.0, 1.0)
+	var col := _active_palette.text
+	col.a = 0.92
+	var char_h := 38.0 * scale_factor
+	VectorscopeFont.draw_text_centered(
+		_renderer,
+		_banner_text,
+		Vector2(vp_size.x * 0.5, vp_size.y * 0.30),
+		char_h,
+		0.62,
+		0.28,
+		col,
+		0.95,
+		draw_on,
+		draw_off
+	)
+
+func _ready() -> void:
+	_palettes = VectorscopePalette.get_builtins()
+	_active_palette = _palettes[_palette_idx]
+	_load_best_time()
+	_init_stars()
+	_init_landmarks()
+	_setup_persistence_buffers()
+	_configure_shaders()
+	_apply_palette()
+	_show_vector_banner("VECTORBIT", 4.1)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_TAB:
+			_palette_idx = (_palette_idx + 1) % _palettes.size()
+			_active_palette = _palettes[_palette_idx]
+			_apply_palette()
+		elif event.keycode == KEY_R:
+			reset_course()
+
+func reset_course() -> void:
+	_reset_gates_only()
+	if _ship:
+		_ship.global_position = Vector3.ZERO
+		_ship.transform.basis = Basis.IDENTITY
+		_ship.set("velocity", Vector3.ZERO)
+		_prev_ship_pos = Vector3.ZERO
+		_has_prev_ship_pos = true
+	_show_vector_banner("GATES RESET", 3.7)
+
+func _reset_gates_only() -> void:
+	_next_gate_idx = 0
+	_course_reset_timer = -1.0
+	_timer_running = false
+	_run_time = 0.0
+	_gate_pulses.clear()
+	for g in _gates:
+		g["cleared"] = false
+		g["flash"] = 0.0
+
+func get_run_time() -> float:
+	return _run_time
+
+func get_best_time() -> float:
+	return _best_time
+
+func is_timer_running() -> bool:
+	return _timer_running
+
+func _load_best_time() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) == OK:
+		_best_time = float(cfg.get_value("records", "best_time", -1.0))
+
+func _save_best_time() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("records", "best_time", _best_time)
+	cfg.save(SAVE_PATH)
+
+func get_gate_progress() -> Vector2i:
+	return Vector2i(_next_gate_idx, _gates.size())
+
+func get_distance_to_next_gate() -> float:
+	if not _ship or _next_gate_idx >= _gates.size():
+		return -1.0
+	return _ship.global_position.distance_to(_gates[_next_gate_idx]["pos"])
+
+func get_palette_name() -> String:
+	return _active_palette.palette_name if _active_palette else ""
+
+func get_palette_index() -> int:
+	return _palette_idx
+
+func get_palette_names() -> Array[String]:
+	var names: Array[String] = []
+	for p in _palettes:
+		names.append(p.palette_name)
+	return names
+
+func get_active_palette() -> VectorscopePalette:
+	return _active_palette
+
+func select_palette(idx: int) -> void:
+	if _palettes.is_empty():
+		return
+	_palette_idx = posmod(idx, _palettes.size())
+	_active_palette = _palettes[_palette_idx]
+	_apply_palette()
+
+func set_palette_color(role: String, color: Color) -> void:
+	if not _active_palette:
+		return
+	match role:
+		"background": _active_palette.background = color
+		"primary": _active_palette.primary = color
+		"secondary": _active_palette.secondary = color
+		"accent": _active_palette.accent = color
+		"quaternary": _active_palette.quaternary = color
+		"grid": _active_palette.grid = color
+		"text": _active_palette.text = color
+	_apply_palette()
+
+func get_renderer() -> VectorscopeRenderer:
+	return _renderer
+
+func get_beam_material() -> ShaderMaterial:
+	return _renderer.get_beam_material() if _renderer else null
+
+func get_crt_material() -> ShaderMaterial:
+	if _crt_overlay and _crt_overlay.material is ShaderMaterial:
+		return _crt_overlay.material as ShaderMaterial
+	return null
+
+func reset_look_defaults() -> void:
+	_palettes = VectorscopePalette.get_builtins()
+	_active_palette = _palettes[_palette_idx]
+	persistence = 0.0
+	_configure_shaders()
+	_apply_palette()
+
+func set_persistence(v: float) -> void:
+	persistence = clampf(v, 0.0, 0.96)
+
+func get_persistence() -> float:
+	return persistence
+
+func _get_target_vp_size() -> Vector2i:
+	var win := get_window()
+	if win and win.size.x > 0 and win.size.y > 0:
+		return win.size
+	var r := Vector2i(get_viewport().get_visible_rect().size)
+	if r.x < 1 or r.y < 1:
+		return Vector2i(1280, 720)
+	return r
+
+func _setup_persistence_buffers() -> void:
+	var persist_shader: Shader = load("res://shaders/phosphor_persist.gdshader")
+	var init_size := _get_target_vp_size()
+	_last_vp_size = init_size
+
+	if _beam_vp:
+		_beam_vp.size = init_size
+		_beam_vp.use_hdr_2d = true
+		_beam_vp.msaa_2d = Viewport.MSAA_4X
+
+	var pair_a := _create_persist_vp("PersistA", init_size, persist_shader)
+	_persist_vp_a = pair_a["vp"]
+	_persist_mat_a = pair_a["mat"]
+
+	var pair_b := _create_persist_vp("PersistB", init_size, persist_shader)
+	_persist_vp_b = pair_b["vp"]
+	_persist_mat_b = pair_b["mat"]
+
+	_persist_mat_a.set_shader_parameter("current_tex", _beam_vp.get_texture())
+	_persist_mat_a.set_shader_parameter("prev_tex", _persist_vp_b.get_texture())
+	_persist_mat_b.set_shader_parameter("current_tex", _beam_vp.get_texture())
+	_persist_mat_b.set_shader_parameter("prev_tex", _persist_vp_a.get_texture())
+
+	if _beam_display:
+		_beam_display.texture = _persist_vp_a.get_texture()
+
+func _create_persist_vp(vp_name: String, vp_size: Vector2i, shader: Shader) -> Dictionary:
+	var vp := SubViewport.new()
+	vp.name = vp_name
+	vp.size = vp_size
+	vp.use_hdr_2d = true
+	vp.transparent_bg = false
+	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	add_child(vp)
+
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	rect.material = mat
+	vp.add_child(rect)
+	return {"vp": vp, "mat": mat, "rect": rect}
+
+func _sync_viewport_sizes(vp_size_i: Vector2i) -> void:
+	if vp_size_i.x < 1 or vp_size_i.y < 1 or vp_size_i == _last_vp_size:
+		return
+	_last_vp_size = vp_size_i
+	if _beam_vp:
+		_beam_vp.size = vp_size_i
+	if _persist_vp_a:
+		_persist_vp_a.size = vp_size_i
+	if _persist_vp_b:
+		_persist_vp_b.size = vp_size_i
+
+func get_palette_text_color() -> Color:
+	return _active_palette.text if _active_palette else Color.WHITE
+
+func get_palette_primary_color() -> Color:
+	return _active_palette.primary if _active_palette else Color.CYAN
+
+func _configure_shaders() -> void:
+	# User-tuned Jordan 4 look defaults
+	if _renderer:
+		_renderer.base_line_width = 0.5
+		_renderer.depth_fade_enabled = true
+		_renderer.depth_fade_min = 0.14
+		_renderer.wobble_amount = 0.15
+		_renderer.occluded_brightness = 0.26
+		_renderer.occluded_alpha = 1.0
+		_renderer.smooth_join_scale = 0.0
+		var bm := _renderer.get_beam_material()
+		if bm:
+			bm.set_shader_parameter("core_intensity", 2.5)
+			bm.set_shader_parameter("halo_intensity", 0.5)
+			bm.set_shader_parameter("core_sharpness", 3.8)
+			bm.set_shader_parameter("halo_falloff", 2.25)
+			bm.set_shader_parameter("hot_core_mix", 0.62)
+			bm.set_shader_parameter("flicker_amount", 0.1)
+			bm.set_shader_parameter("cool_shift_strength", 0.0)
+			bm.set_shader_parameter("back_dim_strength", 0.95)
+
+	if _crt_overlay and _crt_overlay.material is ShaderMaterial:
+		var cm := _crt_overlay.material as ShaderMaterial
+		cm.set_shader_parameter("scanline_strength", 0.0)
+		cm.set_shader_parameter("scanline_density", 360.0)
+		cm.set_shader_parameter("aberration", 0.003)
+		cm.set_shader_parameter("grain_strength", 0.08)
+		cm.set_shader_parameter("bloom_lift", 0.5)
+		cm.set_shader_parameter("vignette_strength", 0.85)
+
+func _apply_palette() -> void:
+	if _bg_rect and _active_palette:
+		_bg_rect.color = _active_palette.background
+		RenderingServer.set_default_clear_color(_active_palette.background)
+
+func _process(delta: float) -> void:
+	_time += delta
+	if not _renderer or not _ship or not _active_palette:
+		return
+
+	var logical_size := get_viewport().get_visible_rect().size
+	var actual_size := _get_target_vp_size()
+	_sync_viewport_sizes(actual_size)
+	var vp_size := Vector2(actual_size)
+	var scale_factor := clampf(vp_size.y / 720.0, 0.5, 4.0)
+	if logical_size.y > 0.0 and _beam_vp:
+		_beam_vp.canvas_transform = Transform2D.IDENTITY
+
+	if _crt_overlay and _crt_overlay.material is ShaderMaterial:
+		var cm := _crt_overlay.material as ShaderMaterial
+		cm.set_shader_parameter("time_sec", _time)
+		cm.set_shader_parameter("res_scale", scale_factor)
+
+	var cam_xform: Transform3D = _ship.get_camera_transform()
+	var fov: float = 72.0
+	var cam: Camera3D = _ship.get_camera()
+	if cam:
+		fov = cam.fov
+
+	_update_gates(delta)
+	if _banner_timer > 0.0:
+		_banner_timer = maxf(0.0, _banner_timer - delta)
+
+	_renderer.begin_camera_frame(vp_size, cam_xform, fov, 0.6, 360.0, _time, scale_factor)
+
+	_draw_reference_grid()
+	_draw_starfield()
+	_draw_gates()
+	_draw_landmarks()
+	_ship.draw_vectorscope(_renderer, _active_palette, _time)
+	_draw_vector_banner(vp_size, scale_factor)
+
+	_renderer.end_frame()
+
+	# Phosphor persistence ping-pong (manual F1 knob only; cleanly resets on 0 -> >0 so no stale ghosts flash)
+	if persistence > 0.001 and _persist_vp_a and _persist_vp_b:
+		var decay := 0.0 if not _persist_was_active else pow(persistence, maxf(delta, 0.001) * 60.0)
+		_persist_was_active = true
+		var write_vp: SubViewport = _persist_vp_a if not _persist_flip else _persist_vp_b
+		var read_vp: SubViewport = _persist_vp_b if not _persist_flip else _persist_vp_a
+		var write_mat: ShaderMaterial = _persist_mat_a if not _persist_flip else _persist_mat_b
+		write_mat.set_shader_parameter("decay", decay)
+		write_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		read_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		if _beam_display:
+			_beam_display.texture = write_vp.get_texture()
+		_persist_flip = not _persist_flip
+	else:
+		_persist_was_active = false
+		if _beam_display and _beam_vp:
+			_beam_display.texture = _beam_vp.get_texture()
+
+func _init_stars() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	_stars.clear()
+	_star_sizes.clear()
+	for i in range(star_count):
+		var dir := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
+		if dir.length_squared() < 0.001:
+			dir = Vector3.FORWARD
+		dir = dir.normalized()
+		_stars.append(dir * rng.randf_range(star_radius * 0.45, star_radius))
+		_star_sizes.append(rng.randf_range(0.18, 0.52))
+
+func _init_landmarks() -> void:
+	# 10-gate sweeping 3D precision flight course stretching far into space
+	var gate_specs := [
+		{"pos": Vector3(0.0, 0.0, -34.0), "r": 7.5},
+		{"pos": Vector3(12.0, 6.0, -78.0), "r": 7.5},
+		{"pos": Vector3(28.0, 14.0, -124.0), "r": 7.5},
+		{"pos": Vector3(16.0, 26.0, -172.0), "r": 7.2},
+		{"pos": Vector3(-16.0, 22.0, -218.0), "r": 7.2},
+		{"pos": Vector3(-38.0, 6.0, -264.0), "r": 7.0},
+		{"pos": Vector3(-24.0, -14.0, -312.0), "r": 7.0},
+		{"pos": Vector3(10.0, -18.0, -360.0), "r": 7.0},
+		{"pos": Vector3(34.0, -4.0, -408.0), "r": 7.0},
+		{"pos": Vector3(18.0, 12.0, -458.0), "r": 8.0},
+	]
+	_gates.clear()
+	for i in range(gate_specs.size()):
+		var p: Vector3 = gate_specs[i]["pos"]
+		var prev_p: Vector3 = Vector3.ZERO if i == 0 else gate_specs[i - 1]["pos"]
+		var next_p: Vector3 = gate_specs[i + 1]["pos"] if i < gate_specs.size() - 1 else (p + (p - prev_p))
+		var tangent := (next_p - prev_p).normalized()
+		# Orient ring plane perpendicular to the flight path tangent
+		var ring_basis := Basis.looking_at(tangent, Vector3.UP)
+		_gates.append({
+			"pos": p,
+			"r": gate_specs[i]["r"],
+			"basis": ring_basis,
+			"normal": tangent,
+			"cleared": false,
+			"flash": 0.0,
+		})
+
+	_landmarks = [
+		# Diverse geometric wireframe primitives for parallax, depth & scale
+		{"kind": "box", "pos": Vector3(-28, 8, -42), "size": Vector3(7, 7, 7), "rot": Vector3(22, 35, 10), "spin": Vector3(0.18, 0.25, 0.0), "role": "accent"},
+		{"kind": "box", "pos": Vector3(36, -12, -55), "size": Vector3(10, 4.5, 10), "rot": Vector3(10, 50, -18), "spin": Vector3(0.0, -0.22, 0.1), "role": "secondary"},
+		{"kind": "octa", "pos": Vector3(0, 26, -108), "r": 7.5, "rot": Vector3(0, 25, 15), "spin": Vector3(0.12, 0.35, 0.0), "role": "accent"},
+		{"kind": "box", "pos": Vector3(-52, -14, -95), "size": Vector3(4.5, 24, 4.5), "rot": Vector3(5, 12, 8), "spin": Vector3(0.0, 0.08, 0.0), "role": "secondary"},
+		{"kind": "icosa", "pos": Vector3(58, 22, -92), "r": 8.5, "rot": Vector3(45, 45, 0), "spin": Vector3(0.2, 0.15, 0.1), "role": "secondary"},
+		{"kind": "sphere", "pos": Vector3(-42, 22, -20), "r": 6.5, "rot": Vector3(12, 0, 8), "spin": Vector3(0.0, 0.18, 0.0), "role": "quat"},
+		{"kind": "sphere", "pos": Vector3(44, -6, 38), "r": 8.5, "rot": Vector3(-8, 15, 0), "spin": Vector3(0.0, -0.14, 0.0), "role": "quat"},
+		{"kind": "octa", "pos": Vector3(-22, -22, -62), "r": 5.2, "rot": Vector3(0, 0, 0), "spin": Vector3(0.28, -0.22, 0.0), "role": "accent"},
+		{"kind": "icosa", "pos": Vector3(26, 16, 48), "r": 6.0, "rot": Vector3(20, 0, 35), "spin": Vector3(-0.15, 0.2, 0.0), "role": "quat"},
+		{"kind": "box", "pos": Vector3(0, -14, 72), "size": Vector3(14, 4, 14), "rot": Vector3(12, 20, 0), "spin": Vector3(0.0, 0.12, 0.0), "role": "secondary"},
+		# Extra deep-course landmarks for spatial reference along the far rings
+		{"kind": "octa", "pos": Vector3(46, 30, -196), "r": 9.0, "rot": Vector3(12, 18, 0), "spin": Vector3(0.14, 0.22, 0.0), "role": "accent"},
+		{"kind": "sphere", "pos": Vector3(-66, 18, -246), "r": 10.5, "rot": Vector3(8, 0, 12), "spin": Vector3(0.0, 0.16, 0.0), "role": "quat"},
+		{"kind": "icosa", "pos": Vector3(24, -34, -338), "r": 10.0, "rot": Vector3(0, 25, 10), "spin": Vector3(0.16, -0.18, 0.0), "role": "secondary"},
+		{"kind": "box", "pos": Vector3(52, 24, -424), "size": Vector3(12, 12, 12), "rot": Vector3(30, 45, 15), "spin": Vector3(0.12, 0.18, 0.0), "role": "accent"},
+	]
+
+func _update_gates(delta: float) -> void:
+	if _timer_running:
+		_run_time += delta
+
+	var ship_pos := _ship.global_position
+	if _has_prev_ship_pos:
+		for i in range(_gates.size()):
+			var g: Dictionary = _gates[i]
+			if g["cleared"]:
+				continue
+			var g_pos: Vector3 = g["pos"]
+			var g_n: Vector3 = g["normal"]
+			var g_r: float = g["r"]
+			var d_prev: float = (_prev_ship_pos - g_pos).dot(g_n)
+			var d_curr: float = (ship_pos - g_pos).dot(g_n)
+			# Detect crossing the ring plane in either direction within generous radius
+			if d_prev * d_curr <= 0.0 and absf(d_curr - d_prev) > 0.0001:
+				var t: float = clampf(-d_prev / (d_curr - d_prev), 0.0, 1.0)
+				var hit_pos: Vector3 = _prev_ship_pos.lerp(ship_pos, t)
+				if hit_pos.distance_to(g_pos) <= g_r + 1.4:
+					g["cleared"] = true
+					g["flash"] = 1.0
+					# Start timer when crossing Gate 1
+					if i == 0 and not _timer_running:
+						_timer_running = true
+						_run_time = 0.0
+					_gate_pulses.append({
+						"pos": g_pos,
+						"basis": g["basis"],
+						"r": g_r,
+						"age": 0.0,
+						"duration": 0.65,
+					})
+					# Advance next-gate pointer cleanly
+					while _next_gate_idx < _gates.size() and _gates[_next_gate_idx]["cleared"]:
+						_next_gate_idx += 1
+					# Stop timer & check best time when all gates are cleared
+					if _next_gate_idx >= _gates.size():
+						_timer_running = false
+						if _best_time <= 0.0 or _run_time < _best_time:
+							_best_time = _run_time
+							_save_best_time()
+							_show_vector_banner("NEW BEST %.2f" % _run_time, 4.0)
+						else:
+							_show_vector_banner("TIME %.2f" % _run_time, 3.8)
+
+	_prev_ship_pos = ship_pos
+	_has_prev_ship_pos = true
+
+	for g in _gates:
+		if g["flash"] > 0.0:
+			g["flash"] = maxf(0.0, float(g["flash"]) - delta * 2.2)
+
+	var keep: Array[Dictionary] = []
+	for p in _gate_pulses:
+		p["age"] = float(p["age"]) + delta
+		if float(p["age"]) < float(p["duration"]):
+			keep.append(p)
+	_gate_pulses = keep
+
+	# Auto-reset all rings shortly after clearing the final gate (without teleporting the ship)
+	if _gates.size() > 0 and _next_gate_idx >= _gates.size():
+		if _course_reset_timer < 0.0:
+			_course_reset_timer = 2.6
+		else:
+			_course_reset_timer -= delta
+			if _course_reset_timer <= 0.0:
+				_reset_gates_only()
+				_show_vector_banner("GATES RESET", 3.4)
+
+func _draw_gates() -> void:
+	for i in range(_gates.size()):
+		var g: Dictionary = _gates[i]
+		var g_basis: Basis = g["basis"]
+		# Orient XZ ring plane to lie perpendicular to the path tangent
+		var ring_basis := g_basis * Basis(Vector3.RIGHT, PI * 0.5)
+		var xf := Transform3D(ring_basis, g["pos"])
+		var r_val: float = g["r"]
+
+		var col: Color
+		var w_mult: float = 1.0
+		var dash: float = 0.0
+		var phase: float = 0.0
+		if g["cleared"]:
+			col = _active_palette.accent.lerp(_active_palette.text, float(g["flash"]) * 0.7)
+			w_mult = 1.15 + float(g["flash"]) * 0.9
+		elif i == _next_gate_idx:
+			col = _active_palette.quaternary
+			w_mult = 1.35 + 0.15 * sin(_time * 6.0)
+			dash = 0.42
+			phase = _time * 0.28
+		else:
+			col = _active_palette.secondary
+			w_mult = 0.85
+			dash = 0.25 if i == _next_gate_idx + 1 else 0.0
+			phase = _time * 0.12
+
+		VectorscopeGeometry.draw_orbit_ellipse(
+			_renderer, r_val, r_val, col, w_mult, dash, 0.55, phase, 1.0, xf, 64
+		)
+
+		# Subtle dashed centerline leading to the next gate
+		if i == _next_gate_idx and i < _gates.size() - 1:
+			var next_pos: Vector3 = _gates[i + 1]["pos"]
+			var guide_col := _active_palette.grid
+			guide_col.a = 0.55
+			_renderer.add_segment_3d(g["pos"], next_pos, guide_col, guide_col, 0.45, 0.18, 0.35, _time * -0.4, 0.0, g["pos"].distance_to(next_pos), 0.0, 1.0, 1.0, 0.5)
+
+	# Expanding shockwave rings when flying through a gate
+	for p in _gate_pulses:
+		var t: float = clampf(float(p["age"]) / float(p["duration"]), 0.0, 1.0)
+		var ring_basis: Basis = (p["basis"] as Basis) * Basis(Vector3.RIGHT, PI * 0.5)
+		var xf := Transform3D(ring_basis, p["pos"])
+		var r_exp: float = float(p["r"]) * lerpf(1.0, 2.25, t)
+		var col: Color = _active_palette.text.lerp(_active_palette.accent, t)
+		col.a = (1.0 - t) * (1.0 - t)
+		VectorscopeGeometry.draw_orbit_ellipse(_renderer, r_exp, r_exp, col, lerpf(1.6, 0.5, t), 0.0, 0.55, 0.0, 1.0, xf, 64)
+
+func _resolve_color(role: String) -> Color:
+	match role:
+		"secondary":
+			return _active_palette.secondary
+		"accent":
+			return _active_palette.accent
+		"quat":
+			return _active_palette.quaternary
+		_:
+			return _active_palette.primary
+
+func _draw_reference_grid() -> void:
+	var half := 120.0
+	var step := 20.0
+	var y := -12.0
+	var col := _active_palette.grid
+	var x := -half
+	while x <= half:
+		_renderer.add_segment_3d(Vector3(x, y, -half), Vector3(x, y, half), col, col, 0.42, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.85)
+		_renderer.add_segment_3d(Vector3(-half, y, x), Vector3(half, y, x), col, col, 0.42, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.85)
+		x += step
+
+func _draw_starfield() -> void:
+	var ship_pos := _ship.global_position
+	var col_base := _active_palette.text
+	col_base.a = 0.72
+	for i in range(_stars.size()):
+		var p := ship_pos + _stars[i]
+		var s := _star_sizes[i]
+		_renderer.add_segment_3d(
+			p + Vector3(-s, 0.0, 0.0),
+			p + Vector3(s, 0.0, 0.0),
+			col_base, col_base, 0.55, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.65
+		)
+
+func _draw_landmarks() -> void:
+	for lm in _landmarks:
+		var base_rot: Vector3 = lm["rot"]
+		var spin: Vector3 = lm.get("spin", Vector3.ZERO)
+		var euler := Vector3(deg_to_rad(base_rot.x), deg_to_rad(base_rot.y), deg_to_rad(base_rot.z)) + spin * _time
+		var xf := Transform3D(Basis.from_euler(euler), lm["pos"])
+		var col := _resolve_color(lm["role"])
+		match lm["kind"]:
+			"ring":
+				VectorscopeGeometry.draw_orbit_ellipse(
+					_renderer, lm["r"], lm["r"], col, 1.05, lm.get("dash", 0.0), 0.55, _time * 0.15, 1.0, xf, 72
+				)
+			"box":
+				VectorscopeGeometry.draw_box(_renderer, lm["size"], col, 0.9, 1.0, xf, 0.0, 0.75)
+			"octa":
+				VectorscopeGeometry.draw_octahedron(_renderer, lm["r"], col, 0.95, 1.0, xf, 1.25, 0.0)
+			"icosa":
+				VectorscopeGeometry.draw_icosahedron(_renderer, lm["r"], col, 0.85, 1.0, xf, 0.0)
+			"sphere":
+				VectorscopeGeometry.draw_sphere_rings(_renderer, lm["r"], 6, 4, _active_palette.primary, col, 1.0, 0.75, xf, 72)

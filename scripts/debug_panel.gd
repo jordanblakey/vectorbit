@@ -1,0 +1,411 @@
+extends CanvasLayer
+## Toggleable Vectorscope Look Debug Panel (F1 or top-right TWEAK button).
+## Live-tunes palette colors, beam shader, face-occlusion dimming, and CRT post-processing.
+
+@export var world_path: NodePath
+@export var ship_path: NodePath
+
+var _world: Node
+var _ship: Node3D
+var _panel: PanelContainer
+var _toggle_btn: Button
+var _status_label: Label
+var _is_open: bool = false
+var _syncing: bool = false
+
+var _palette_option: OptionButton
+var _color_pickers: Dictionary = {}
+var _sliders: Dictionary = {}
+var _value_labels: Dictionary = {}
+
+func _ready() -> void:
+	if world_path != NodePath():
+		_world = get_node_or_null(world_path)
+	if ship_path != NodePath():
+		_ship = get_node_or_null(ship_path)
+
+	_build_ui()
+	_sync_from_world()
+	_set_open(false)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F1 or event.keycode == KEY_QUOTELEFT:
+			_set_open(not _is_open)
+			get_viewport().set_input_as_handled()
+		elif event.keycode == KEY_TAB and _is_open:
+			# Keep UI synced if user switches palettes with Tab while panel is open
+			call_deferred("_sync_from_world")
+
+func is_open() -> bool:
+	return _is_open
+
+func _set_open(open: bool) -> void:
+	_is_open = open
+	if _panel:
+		_panel.visible = open
+	if _toggle_btn:
+		_toggle_btn.text = "CLOSE (F1)" if open else "TWEAK (F1)"
+	if _ship:
+		_ship.set("block_mouse_capture", open)
+		if open and _ship.has_method("release_mouse"):
+			_ship.release_mouse()
+	if open:
+		_sync_from_world()
+
+func _build_ui() -> void:
+	var mono_font: Font = load("res://assets/fonts/ShareTechMono-Regular.ttf")
+	var title_font: Font = load("res://assets/fonts/Jura-Light.ttf")
+
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	# Compact toggle button in top-right corner
+	_toggle_btn = Button.new()
+	_toggle_btn.text = "TWEAK (F1)"
+	_toggle_btn.anchor_left = 1.0
+	_toggle_btn.anchor_right = 1.0
+	_toggle_btn.offset_left = -124
+	_toggle_btn.offset_right = -16
+	_toggle_btn.offset_top = 14
+	_toggle_btn.offset_bottom = 42
+	if mono_font:
+		_toggle_btn.add_theme_font_override("font", mono_font)
+	_toggle_btn.add_theme_font_size_override("font_size", 12)
+	_toggle_btn.pressed.connect(func() -> void: _set_open(not _is_open))
+	root.add_child(_toggle_btn)
+
+	# Right-docked scrollable panel
+	_panel = PanelContainer.new()
+	_panel.anchor_left = 1.0
+	_panel.anchor_right = 1.0
+	_panel.anchor_top = 0.0
+	_panel.anchor_bottom = 1.0
+	_panel.offset_left = -316
+	_panel.offset_right = -16
+	_panel.offset_top = 50
+	_panel.offset_bottom = -16
+
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.05, 0.065, 0.085, 0.90)
+	style.border_color = Color(0.28, 0.65, 0.72, 0.55)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	_panel.add_theme_stylebox_override("panel", style)
+	root.add_child(_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	_panel.add_child(margin)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	margin.add_child(scroll)
+
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 6)
+	scroll.add_child(vbox)
+
+	_add_header(vbox, "VECTORSCOPE CONTROLS", title_font, 14)
+
+	# Palette preset dropdown
+	var pal_row := HBoxContainer.new()
+	vbox.add_child(pal_row)
+	var pal_lbl := Label.new()
+	pal_lbl.text = "Palette"
+	pal_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if mono_font:
+		pal_lbl.add_theme_font_override("font", mono_font)
+	pal_lbl.add_theme_font_size_override("font_size", 12)
+	pal_row.add_child(pal_lbl)
+
+	_palette_option = OptionButton.new()
+	_palette_option.custom_minimum_size = Vector2(150, 0)
+	if _world and _world.has_method("get_palette_names"):
+		var names: Array[String] = _world.get_palette_names()
+		for n in names:
+			_palette_option.add_item(n)
+	_palette_option.item_selected.connect(_on_palette_selected)
+	pal_row.add_child(_palette_option)
+
+	# Palette colors
+	_add_divider(vbox)
+	_add_header(vbox, "PALETTE COLORS", mono_font, 11)
+	var color_grid := GridContainer.new()
+	color_grid.columns = 2
+	color_grid.add_theme_constant_override("h_separation", 10)
+	color_grid.add_theme_constant_override("v_separation", 4)
+	vbox.add_child(color_grid)
+
+	for role in [
+		["background", "Background"],
+		["primary", "Primary"],
+		["secondary", "Secondary"],
+		["accent", "Accent"],
+		["quaternary", "Quaternary"],
+		["grid", "Grid"],
+		["text", "Text"],
+	]:
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var lbl := Label.new()
+		lbl.text = role[1]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if mono_font:
+			lbl.add_theme_font_override("font", mono_font)
+		lbl.add_theme_font_size_override("font_size", 11)
+		row.add_child(lbl)
+
+		var picker := ColorPickerButton.new()
+		picker.custom_minimum_size = Vector2(36, 20)
+		picker.edit_alpha = true
+		var r_key: String = role[0]
+		picker.color_changed.connect(func(c: Color) -> void: _on_color_changed(r_key, c))
+		row.add_child(picker)
+		color_grid.add_child(row)
+		_color_pickers[r_key] = picker
+
+	# Beam & Occlusion knobs
+	_add_divider(vbox)
+	_add_header(vbox, "BEAM & OCCLUSION", mono_font, 11)
+	_add_slider(vbox, "line_width", "Line Width", 0.5, 5.0, 0.05, mono_font)
+	_add_slider(vbox, "core_intensity", "Beam Core Intensity", 0.2, 4.5, 0.05, mono_font)
+	_add_slider(vbox, "halo_intensity", "Phosphor Halo", 0.0, 2.5, 0.05, mono_font)
+	_add_slider(vbox, "flicker_amount", "Beam Flicker", 0.0, 0.35, 0.01, mono_font)
+	_add_slider(vbox, "wobble_amount", "Beam Wobble", 0.0, 2.0, 0.05, mono_font)
+	_add_slider(vbox, "occluded_brightness", "Back Edge Brightness", 0.05, 1.0, 0.01, mono_font)
+	_add_slider(vbox, "occluded_alpha", "Back Edge Alpha", 0.1, 1.0, 0.01, mono_font)
+	_add_slider(vbox, "smooth_join_scale", "Curve Joint Overlap", 0.0, 0.6, 0.01, mono_font)
+
+	# CRT Post-Process knobs
+	_add_divider(vbox)
+	_add_header(vbox, "CRT POST-PROCESS", mono_font, 11)
+	_add_slider(vbox, "persistence", "Phosphor Persistence", 0.0, 0.96, 0.01, mono_font)
+	_add_slider(vbox, "bloom_lift", "CRT Bloom Lift", 0.0, 1.0, 0.01, mono_font)
+	_add_slider(vbox, "aberration", "RGB Shift / Aberration", 0.0, 0.012, 0.0002, mono_font)
+	_add_slider(vbox, "grain_strength", "Film Grain", 0.0, 0.08, 0.001, mono_font)
+	_add_slider(vbox, "scanline_strength", "Scanlines", 0.0, 0.35, 0.005, mono_font)
+	_add_slider(vbox, "vignette_strength", "Vignette", 0.0, 0.85, 0.01, mono_font)
+
+	# Flight Tuning knobs
+	_add_divider(vbox)
+	_add_header(vbox, "FLIGHT TUNING", mono_font, 11)
+	_add_slider(vbox, "brake_damping", "Braking Power", 0.2, 6.0, 0.05, mono_font)
+	_add_slider(vbox, "roll_damping", "Roll Damping", 0.0, 8.0, 0.1, mono_font)
+
+	# Action buttons
+	_add_divider(vbox)
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(btn_row)
+
+	var copy_btn := Button.new()
+	copy_btn.text = "Copy JSON"
+	copy_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if mono_font:
+		copy_btn.add_theme_font_override("font", mono_font)
+	copy_btn.add_theme_font_size_override("font_size", 11)
+	copy_btn.pressed.connect(_copy_json_to_clipboard)
+	btn_row.add_child(copy_btn)
+
+	var reset_btn := Button.new()
+	reset_btn.text = "Reset"
+	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if mono_font:
+		reset_btn.add_theme_font_override("font", mono_font)
+	reset_btn.add_theme_font_size_override("font_size", 11)
+	reset_btn.pressed.connect(_on_reset_pressed)
+	btn_row.add_child(reset_btn)
+
+	_status_label = Label.new()
+	if mono_font:
+		_status_label.add_theme_font_override("font", mono_font)
+	_status_label.add_theme_font_size_override("font_size", 11)
+	_status_label.add_theme_color_override("font_color", Color(0.55, 0.92, 0.85, 0.85))
+	vbox.add_child(_status_label)
+
+func _add_header(parent: Node, text: String, font: Font, size: int) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	if font:
+		lbl.add_theme_font_override("font", font)
+	lbl.add_theme_font_size_override("font_size", size)
+	lbl.add_theme_color_override("font_color", Color(0.85, 0.94, 0.96, 0.92))
+	parent.add_child(lbl)
+
+func _add_divider(parent: Node) -> void:
+	var sep := HSeparator.new()
+	sep.add_theme_constant_override("separation", 8)
+	parent.add_child(sep)
+
+func _add_slider(parent: Node, key: String, label_text: String, min_v: float, max_v: float, step: float, font: Font) -> void:
+	var header := HBoxContainer.new()
+	parent.add_child(header)
+
+	var lbl := Label.new()
+	lbl.text = label_text
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if font:
+		lbl.add_theme_font_override("font", font)
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", Color(0.78, 0.86, 0.9, 0.85))
+	header.add_child(lbl)
+
+	var val_lbl := Label.new()
+	if font:
+		val_lbl.add_theme_font_override("font", font)
+	val_lbl.add_theme_font_size_override("font_size", 11)
+	val_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.88, 0.9))
+	header.add_child(val_lbl)
+
+	var slider := HSlider.new()
+	slider.min_value = min_v
+	slider.max_value = max_v
+	slider.step = step
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slider.value_changed.connect(func(v: float) -> void: _on_slider_changed(key, v))
+	parent.add_child(slider)
+
+	_sliders[key] = slider
+	_value_labels[key] = val_lbl
+
+func _format_val(key: String, v: float) -> String:
+	if key == "aberration":
+		return "%.4f" % v
+	if key == "grain_strength" or key == "scanline_strength":
+		return "%.3f" % v
+	return "%.2f" % v
+
+func _sync_from_world() -> void:
+	if not _world:
+		return
+	_syncing = true
+
+	if _palette_option and _world.has_method("get_palette_index"):
+		_palette_option.selected = _world.get_palette_index()
+
+	var pal: VectorscopePalette = _world.get_active_palette() if _world.has_method("get_active_palette") else null
+	if pal:
+		_color_pickers["background"].color = pal.background
+		_color_pickers["primary"].color = pal.primary
+		_color_pickers["secondary"].color = pal.secondary
+		_color_pickers["accent"].color = pal.accent
+		_color_pickers["quaternary"].color = pal.quaternary
+		_color_pickers["grid"].color = pal.grid
+		_color_pickers["text"].color = pal.text
+
+	var renderer: VectorscopeRenderer = _world.get_renderer() if _world.has_method("get_renderer") else null
+	if renderer:
+		_set_slider_val("line_width", renderer.base_line_width)
+		_set_slider_val("wobble_amount", renderer.wobble_amount)
+		_set_slider_val("occluded_brightness", renderer.occluded_brightness)
+		_set_slider_val("occluded_alpha", renderer.occluded_alpha)
+		_set_slider_val("smooth_join_scale", renderer.smooth_join_scale)
+
+	var bm: ShaderMaterial = _world.get_beam_material() if _world.has_method("get_beam_material") else null
+	if bm:
+		_set_slider_val("core_intensity", float(bm.get_shader_parameter("core_intensity")))
+		_set_slider_val("halo_intensity", float(bm.get_shader_parameter("halo_intensity")))
+		_set_slider_val("flicker_amount", float(bm.get_shader_parameter("flicker_amount")))
+
+	if _world.has_method("get_persistence"):
+		_set_slider_val("persistence", float(_world.get_persistence()))
+
+	var cm: ShaderMaterial = _world.get_crt_material() if _world.has_method("get_crt_material") else null
+	if cm:
+		_set_slider_val("bloom_lift", float(cm.get_shader_parameter("bloom_lift")))
+		_set_slider_val("aberration", float(cm.get_shader_parameter("aberration")))
+		_set_slider_val("grain_strength", float(cm.get_shader_parameter("grain_strength")))
+		_set_slider_val("scanline_strength", float(cm.get_shader_parameter("scanline_strength")))
+		_set_slider_val("vignette_strength", float(cm.get_shader_parameter("vignette_strength")))
+
+	if _ship:
+		_set_slider_val("brake_damping", float(_ship.get("brake_damping")))
+		_set_slider_val("roll_damping", float(_ship.get("roll_damping")))
+
+	_syncing = false
+
+func _set_slider_val(key: String, v: float) -> void:
+	if _sliders.has(key):
+		(_sliders[key] as HSlider).value = v
+	if _value_labels.has(key):
+		(_value_labels[key] as Label).text = _format_val(key, v)
+
+func _on_palette_selected(idx: int) -> void:
+	if _syncing or not _world:
+		return
+	_world.select_palette(idx)
+	_sync_from_world()
+
+func _on_color_changed(role: String, color: Color) -> void:
+	if _syncing or not _world:
+		return
+	_world.set_palette_color(role, color)
+
+func _on_slider_changed(key: String, v: float) -> void:
+	if _value_labels.has(key):
+		(_value_labels[key] as Label).text = _format_val(key, v)
+	if _syncing or not _world:
+		return
+
+	var renderer: VectorscopeRenderer = _world.get_renderer()
+	var bm: ShaderMaterial = _world.get_beam_material()
+	var cm: ShaderMaterial = _world.get_crt_material()
+
+	match key:
+		"line_width":
+			if renderer: renderer.base_line_width = v
+		"wobble_amount":
+			if renderer: renderer.wobble_amount = v
+		"occluded_brightness":
+			if renderer: renderer.occluded_brightness = v
+		"occluded_alpha":
+			if renderer: renderer.occluded_alpha = v
+		"smooth_join_scale":
+			if renderer: renderer.smooth_join_scale = v
+		"core_intensity", "halo_intensity", "flicker_amount":
+			if bm: bm.set_shader_parameter(key, v)
+		"persistence":
+			if _world.has_method("set_persistence"): _world.set_persistence(v)
+		"brake_damping":
+			if _ship: _ship.set("brake_damping", v)
+		"roll_damping":
+			if _ship: _ship.set("roll_damping", v)
+		"bloom_lift", "aberration", "grain_strength", "scanline_strength", "vignette_strength":
+			if cm: cm.set_shader_parameter(key, v)
+
+func _on_reset_pressed() -> void:
+	if not _world:
+		return
+	_world.reset_look_defaults()
+	_sync_from_world()
+	_status_label.text = "Reset to Jordan 4 defaults"
+
+func _copy_json_to_clipboard() -> void:
+	if not _world:
+		return
+	var pal: VectorscopePalette = _world.get_active_palette()
+	var settings := {}
+	for k in _sliders.keys():
+		settings[k] = snappedf((_sliders[k] as HSlider).value, 0.0001)
+	var data := {
+		"palette_name": pal.palette_name if pal else "",
+		"colors": {
+			"background": pal.background.to_html(true),
+			"primary": pal.primary.to_html(true),
+			"secondary": pal.secondary.to_html(true),
+			"accent": pal.accent.to_html(true),
+			"quaternary": pal.quaternary.to_html(true),
+			"grid": pal.grid.to_html(true),
+			"text": pal.text.to_html(true),
+		},
+		"settings": settings,
+	}
+	DisplayServer.clipboard_set(JSON.stringify(data, "\t"))
+	_status_label.text = "Copied JSON to clipboard!"

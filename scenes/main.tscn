@@ -1,3 +1,75 @@
-[gd_scene format=3]
+[gd_scene load_steps=8 format=3]
 
-[node name="Main" type="Node2D"]
+[ext_resource type="Script" path="res://scripts/space_world.gd" id="1_world"]
+[ext_resource type="Script" path="res://scripts/ship.gd" id="2_ship"]
+[ext_resource type="Script" path="res://scripts/hud.gd" id="3_hud"]
+[ext_resource type="Script" path="res://scripts/vectorscope/vectorscope_renderer.gd" id="4_renderer"]
+[ext_resource type="Shader" path="res://shaders/crt_post.gdshader" id="5_crt"]
+[ext_resource type="Script" path="res://scripts/debug_panel.gd" id="6_debug"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_crt"]
+shader = ExtResource("5_crt")
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_world")
+
+[node name="BackgroundLayer" type="CanvasLayer" parent="."]
+layer = -1
+
+[node name="Background" type="ColorRect" parent="BackgroundLayer"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.036, 0.05, 0.066, 1)
+
+[node name="Ship" type="Node3D" parent="."]
+script = ExtResource("2_ship")
+
+[node name="BeamViewport" type="SubViewport" parent="."]
+transparent_bg = false
+size = Vector2i(1280, 720)
+render_target_clear_mode = 0
+render_target_update_mode = 4
+
+[node name="VectorscopeRenderer" type="Node2D" parent="BeamViewport"]
+script = ExtResource("4_renderer")
+
+[node name="VectorscopeLayer" type="CanvasLayer" parent="."]
+layer = 0
+
+[node name="BeamDisplay" type="TextureRect" parent="VectorscopeLayer"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 0
+
+[node name="CRTLayer" type="CanvasLayer" parent="."]
+layer = 1
+
+[node name="CRTOverlay" type="ColorRect" parent="CRTLayer"]
+material = SubResource("ShaderMaterial_crt")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="HUD" type="CanvasLayer" parent="."]
+layer = 2
+script = ExtResource("3_hud")
+ship_path = NodePath("../Ship")
+world_path = NodePath("..")
+
+[node name="DebugPanel" type="CanvasLayer" parent="."]
+layer = 3
+script = ExtResource("6_debug")
+world_path = NodePath("..")
+ship_path = NodePath("../Ship")
