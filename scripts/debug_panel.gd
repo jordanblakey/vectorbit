@@ -559,6 +559,7 @@ func _process(_delta: float) -> void:
 	for id in pads:
 		var known := "known" if Input.is_joy_known(id) else "raw"
 		lines.append("[%d] %s (%s)" % [id, Input.get_joy_name(id), known])
+		lines.append("  guid: " + Input.get_joy_guid(id))
 		var active: PackedStringArray = []
 		for ax in range(8):
 			var v := Input.get_joy_axis(id, ax)

@@ -33,6 +33,10 @@ var _was_paused: bool = false
 
 func _ready() -> void:
 	_ensure_ui_gamepad_bindings()
+	Input.joy_connection_changed.connect(func(_id: int, _connected: bool) -> void:
+		ControlsConfig.apply_active_profiles()
+		_refresh_controls_list()
+	)
 	call_deferred("_load_saved_controls")
 	if ship_path != NodePath():
 		_ship = get_node_or_null(ship_path)

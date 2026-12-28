@@ -26,27 +26,47 @@ const ACTIONS := [
 	{"id": "pause", "label": "PAUSE"},
 ]
 
-# Gold-standard 6DOF space-sim Thrustmaster HOTAS profile:
+const TFLIGHT_HOTAS_ONE_SDL := (
+	"0300a0394f0400008db6000000000000,Thrustmaster T.Flight Hotas One,"
+	+ "platform:Windows,"
+	+ "a:b0,b:b1,x:b2,y:b3,"
+	+ "leftshoulder:b4,rightshoulder:b5,back:b6,start:b11,"
+	+ "leftstick:b8,rightstick:b9,guide:b10,"
+	+ "dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,"
+	+ "leftx:a0,lefty:a1,rightx:a5,righty:a2,"
+)
+
+static var _joy_mappings_registered := false
+
+static func register_hotas_mappings() -> void:
+	if _joy_mappings_registered:
+		return
+	_joy_mappings_registered = true
+	Input.add_joy_mapping(TFLIGHT_HOTAS_ONE_SDL, true)
+
+# Gold-standard 6DOF space-sim Thrustmaster T.Flight Hotas One profile
+# (uses the SDL-mapped slots above so physical hamburger b11 -> START (6)
+#  never collides with POV Hat Up h0.1 -> DPAD_UP (11)!):
 #   Stick = rotation (Pitch Y / Yaw X / Roll Twist)
-#   Throttle = forward/back thrust (AX 2)
+#   Throttle = forward/back thrust
 #   Hat = translation (Heave Up/Down + Strafe Left/Right)
 const DEFAULT_HOTAS := {
-	"move_forward": {"t": "a", "axis": 2, "dir": -1.0},
-	"move_back": {"t": "a", "axis": 2, "dir": 1.0},
-	"move_left": {"t": "b", "btn": 13},
-	"move_right": {"t": "b", "btn": 14},
-	"move_up": {"t": "b", "btn": 11},
-	"move_down": {"t": "b", "btn": 12},
-	"pitch_up": {"t": "a", "axis": 1, "dir": 1.0},
-	"pitch_down": {"t": "a", "axis": 1, "dir": -1.0},
-	"turn_left": {"t": "a", "axis": 0, "dir": -1.0},
-	"turn_right": {"t": "a", "axis": 0, "dir": 1.0},
-	"roll_left": {"t": "a", "axis": 5, "dir": -1.0},
-	"roll_right": {"t": "a", "axis": 5, "dir": 1.0},
-	"boost": {"t": "b", "btn": 0},
-	"brake": {"t": "b", "btn": 3},
-	"jump": {"t": "b", "btn": 1},
-	"pause": {"t": "b", "btn": 7},
+	"move_forward": {"t": "a", "axis": JOY_AXIS_RIGHT_Y, "dir": -1.0},
+	"move_back": {"t": "a", "axis": JOY_AXIS_RIGHT_Y, "dir": 1.0},
+	"move_left": {"t": "b", "btn": JOY_BUTTON_DPAD_LEFT},
+	"move_right": {"t": "b", "btn": JOY_BUTTON_DPAD_RIGHT},
+	"move_up": {"t": "b", "btn": JOY_BUTTON_DPAD_UP},
+	"move_down": {"t": "b", "btn": JOY_BUTTON_DPAD_DOWN},
+	"pitch_up": {"t": "a", "axis": JOY_AXIS_LEFT_Y, "dir": 1.0},
+	"pitch_down": {"t": "a", "axis": JOY_AXIS_LEFT_Y, "dir": -1.0},
+	"turn_left": {"t": "a", "axis": JOY_AXIS_LEFT_X, "dir": -1.0},
+	"turn_right": {"t": "a", "axis": JOY_AXIS_LEFT_X, "dir": 1.0},
+	"roll_left": {"t": "a", "axis": JOY_AXIS_RIGHT_X, "dir": -1.0},
+	"roll_right": {"t": "a", "axis": JOY_AXIS_RIGHT_X, "dir": 1.0},
+	"boost": {"t": "b", "btn": JOY_BUTTON_A},
+	"brake": {"t": "b", "btn": JOY_BUTTON_Y},
+	"jump": {"t": "b", "btn": JOY_BUTTON_B},
+	"pause": {"t": "b", "btn": JOY_BUTTON_START},
 }
 
 const DEFAULT_GAMEPAD := {
@@ -95,7 +115,14 @@ static func get_active_joy_profile() -> String:
 	return "gamepad"
 
 
-static func _make_event(entry: Dictionary, dev_id: int = -1) -> InputEvent:
+static func get_profile_for_device(dev_id: int) -> String:
+	var jname := Input.get_joy_name(dev_id).to_lower()
+	if "hotas" in jname or "flight" in jname or "joystick" in jname:
+		return "hotas"
+	return "gamepad" if Input.is_joy_known(dev_id) else "hotas"
+
+
+static func _make_event(entry: Dictionary, dev_id: int = -1, force_device: bool = false) -> InputEvent:
 	match String(entry.get("t", "")):
 		"k":
 			var ke := InputEventKey.new()
@@ -103,12 +130,12 @@ static func _make_event(entry: Dictionary, dev_id: int = -1) -> InputEvent:
 			return ke
 		"b":
 			var be := InputEventJoypadButton.new()
-			be.device = int(entry.get("dev", dev_id))
+			be.device = dev_id if force_device else int(entry.get("dev", dev_id))
 			be.button_index = int(entry.get("btn", 0)) as JoyButton
 			return be
 		"a":
 			var ae := InputEventJoypadMotion.new()
-			ae.device = int(entry.get("dev", dev_id))
+			ae.device = dev_id if force_device else int(entry.get("dev", dev_id))
 			ae.axis = int(entry.get("axis", 0)) as JoyAxis
 			ae.axis_value = float(entry.get("dir", 1.0))
 			return ae
@@ -175,7 +202,8 @@ static func save_profile_binding(profile: String, action: StringName, ev: InputE
 
 
 static func apply_active_profiles() -> void:
-	var joy_profile := get_active_joy_profile()
+	register_hotas_mappings()
+	var pads := Input.get_connected_joypads()
 	for item in ACTIONS:
 		var act := StringName(item["id"])
 		if not InputMap.has_action(act):
@@ -187,10 +215,21 @@ static func apply_active_profiles() -> void:
 		if k_ev:
 			InputMap.action_add_event(act, k_ev)
 
-		var j_entry := get_profile_entry(joy_profile, act)
-		var j_ev := _make_event(j_entry, -1)
-		if j_ev:
-			InputMap.action_add_event(act, j_ev)
+		if pads.is_empty():
+			# Fallback for when a pad connects later before joy_connection_changed fires
+			var gp_entry := get_profile_entry("gamepad", act)
+			var gp_ev := _make_event(gp_entry, -1, true)
+			if gp_ev:
+				InputMap.action_add_event(act, gp_ev)
+		else:
+			# Apply each connected device's OWN profile strictly to that device ID
+			# so a plugged-in HOTAS never clobbers a gamepad (and vice versa)!
+			for dev_id in pads:
+				var prof := get_profile_for_device(dev_id)
+				var j_entry := get_profile_entry(prof, act)
+				var j_ev := _make_event(j_entry, dev_id, true)
+				if j_ev:
+					InputMap.action_add_event(act, j_ev)
 
 
 static func load_all() -> void:
