@@ -142,6 +142,9 @@ func _ready() -> void:
 	_queue_vector_banner("FLY THROUGH GATES", 3.8)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("pause"):
+		_set_paused(not _is_paused)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var pk: Key = event.physical_keycode
 		if pk == KEY_TAB:
@@ -154,16 +157,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _is_paused:
 				_set_paused(false)
 			reset_course()
-		elif pk == KEY_P:
-			_set_paused(not _is_paused)
 		elif pk == KEY_M:
 			_toggle_mute()
 		elif pk == KEY_N:
 			_next_track()
 		elif pk == KEY_ESCAPE and not (_ship and _ship.is_mouse_captured()):
 			_set_paused(not _is_paused)
-	elif event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
-		_set_paused(not _is_paused)
 
 func is_paused() -> bool:
 	return _is_paused
@@ -456,8 +455,8 @@ func _get_target_vp_size() -> Vector2i:
 	# (RGBA16F HDR + CRT mipmap bloom scales quadratically with pixel count).
 	var max_h := 1080
 	if raw.y > max_h:
-		var scale := float(max_h) / float(raw.y)
-		return Vector2i(maxi(1, int(round(raw.x * scale))), max_h)
+		var vp_scale := float(max_h) / float(raw.y)
+		return Vector2i(maxi(1, int(round(raw.x * vp_scale))), max_h)
 	return raw
 
 func _setup_persistence_buffers() -> void:

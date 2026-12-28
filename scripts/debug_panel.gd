@@ -10,7 +10,29 @@ var _ship: Node3D
 var _panel: PanelContainer
 var _toggle_btn: Button
 var _status_label: Label
+var _joy_label: Label
+var _last_joy_btn: String = "none"
 var _is_open: bool = false
+# Interactive HOTAS auto-detect wizard state
+const HOTAS_STEPS := [
+	{"prompt": "Push stick RIGHT (yaw/roll right)", "action": "turn_right", "opp": "turn_left", "kind": "axis"},
+	{"prompt": "Pull stick BACK (pitch up)", "action": "pitch_up", "opp": "pitch_down", "kind": "axis"},
+	{"prompt": "Twist stick RIGHT (roll right)", "action": "roll_right", "opp": "roll_left", "kind": "axis"},
+	{"prompt": "Push THROTTLE forward (thrust)", "action": "move_forward", "opp": "move_back", "kind": "axis"},
+	{"prompt": "Press BOOST trigger", "action": "boost", "opp": "", "kind": "btn"},
+	{"prompt": "Press BRAKE button", "action": "brake", "opp": "", "kind": "btn"},
+	{"prompt": "Press UP / CLIMB button", "action": "move_up", "opp": "", "kind": "btn"},
+	{"prompt": "Press DOWN / DESCEND button", "action": "move_down", "opp": "", "kind": "btn"},
+	{"prompt": "Press HYPERSPACE button", "action": "jump", "opp": "", "kind": "btn"},
+	{"prompt": "Press PAUSE button", "action": "ui_pause", "opp": "", "kind": "btn"},
+]
+var _hotas_step: int = -1
+var _hotas_baselines: Dictionary = {}
+var _hotas_map: Dictionary = {}
+var _hotas_btn_row: HBoxContainer
+var _hotas_start_btn: Button
+var _hotas_skip_btn: Button
+var _hotas_status: Label
 var _syncing: bool = false
 
 var _palette_option: OptionButton
@@ -36,8 +58,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_open(not _is_open)
 			get_viewport().set_input_as_handled()
 		elif pk == KEY_TAB and _is_open:
-			# Keep UI synced if user switches palettes with Tab while panel is open
 			call_deferred("_sync_from_world")
+	elif event is InputEventJoypadButton and event.pressed:
+		_last_joy_btn = "dev%d btn%d" % [event.device, event.button_index]
+		if _hotas_step >= 0 and _hotas_step < HOTAS_STEPS.size():
+			var st: Dictionary = HOTAS_STEPS[_hotas_step]
+			if st["kind"] == "btn":
+				_record_hotas_btn(event.device, event.button_index, st)
+				get_viewport().set_input_as_handled()
 
 func is_open() -> bool:
 	return _is_open
@@ -222,6 +250,52 @@ func _build_ui() -> void:
 	_add_slider(vbox, "extra_icosahedrons", "CPU Icosahedrons", 0.0, 3000.0, 50.0, mono_font)
 	_add_slider(vbox, "gpu_instanced_icos", "GPU Instanced Icos", 0.0, 3000.0, 50.0, mono_font)
 	_add_slider(vbox, "gpu_mesh_tris", "GPU Single Mesh Tris", 0.0, 100000.0, 2000.0, mono_font)
+
+	# Live Joystick / HOTAS diagnostic readout
+	_add_divider(vbox)
+	_add_header(vbox, "JOYSTICK / HOTAS", mono_font, 11)
+	_joy_label = Label.new()
+	if mono_font:
+		_joy_label.add_theme_font_override("font", mono_font)
+	_joy_label.add_theme_font_size_override("font_size", 10)
+	_joy_label.add_theme_color_override("font_color", Color(0.55, 0.92, 0.88, 0.9))
+	_joy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(_joy_label)
+
+	_hotas_status = Label.new()
+	if mono_font:
+		_hotas_status.add_theme_font_override("font", mono_font)
+	_hotas_status.add_theme_font_size_override("font_size", 10)
+	_hotas_status.add_theme_color_override("font_color", Color(1.0, 0.78, 0.38, 0.95))
+	_hotas_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(_hotas_status)
+
+	_hotas_btn_row = HBoxContainer.new()
+	_hotas_btn_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(_hotas_btn_row)
+
+	_hotas_start_btn = Button.new()
+	_hotas_start_btn.text = "MAP HOTAS"
+	_hotas_start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if mono_font:
+		_hotas_start_btn.add_theme_font_override("font", mono_font)
+	_hotas_start_btn.add_theme_font_size_override("font_size", 11)
+	_hotas_start_btn.focus_mode = Control.FOCUS_NONE
+	_apply_vector_button_style(_hotas_start_btn)
+	_hotas_start_btn.pressed.connect(_start_hotas_wizard)
+	_hotas_btn_row.add_child(_hotas_start_btn)
+
+	_hotas_skip_btn = Button.new()
+	_hotas_skip_btn.text = "SKIP"
+	_hotas_skip_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if mono_font:
+		_hotas_skip_btn.add_theme_font_override("font", mono_font)
+	_hotas_skip_btn.add_theme_font_size_override("font_size", 11)
+	_hotas_skip_btn.focus_mode = Control.FOCUS_NONE
+	_hotas_skip_btn.visible = false
+	_apply_vector_button_style(_hotas_skip_btn)
+	_hotas_skip_btn.pressed.connect(_advance_hotas_step)
+	_hotas_btn_row.add_child(_hotas_skip_btn)
 
 	# Action buttons
 	_add_divider(vbox)
@@ -473,6 +547,110 @@ func _on_reset_pressed() -> void:
 	_world.reset_look_defaults()
 	_sync_from_world()
 	_status_label.text = "Reset to Jordan 4 defaults"
+
+func _process(_delta: float) -> void:
+	if not _is_open or not _joy_label:
+		return
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		_joy_label.text = "No joystick detected"
+		return
+	var lines: PackedStringArray = []
+	for id in pads:
+		var known := "known" if Input.is_joy_known(id) else "raw"
+		lines.append("[%d] %s (%s)" % [id, Input.get_joy_name(id), known])
+		var active: PackedStringArray = []
+		for ax in range(8):
+			var v := Input.get_joy_axis(id, ax)
+			if absf(v) > 0.04:
+				active.append("a%d:%.2f" % [ax, v])
+		lines.append("  " + (" ".join(active) if not active.is_empty() else "(all axes neutral)"))
+	lines.append("last btn: " + _last_joy_btn)
+	_joy_label.text = "\n".join(lines)
+
+	# Auto-detect axis delta while HOTAS wizard is active
+	if _hotas_step >= 0 and _hotas_step < HOTAS_STEPS.size():
+		var st: Dictionary = HOTAS_STEPS[_hotas_step]
+		if st["kind"] == "axis":
+			for id in pads:
+				for ax in range(8):
+					var key := "%d:%d" % [id, ax]
+					var base: float = float(_hotas_baselines.get(key, 0.0))
+					var cur: float = Input.get_joy_axis(id, ax)
+					var d := cur - base
+					if absf(d) > 0.45:
+						_record_hotas_axis(id, ax, 1.0 if d > 0.0 else -1.0, st)
+						return
+
+func _start_hotas_wizard() -> void:
+	_hotas_map.clear()
+	_hotas_step = 0
+	if _hotas_skip_btn:
+		_hotas_skip_btn.visible = true
+	if _hotas_start_btn:
+		_hotas_start_btn.text = "RESTART"
+	_capture_hotas_baselines()
+	_update_hotas_prompt()
+
+func _capture_hotas_baselines() -> void:
+	_hotas_baselines.clear()
+	for id in Input.get_connected_joypads():
+		for ax in range(8):
+			_hotas_baselines["%d:%d" % [id, ax]] = Input.get_joy_axis(id, ax)
+
+func _record_hotas_axis(dev_id: int, axis: int, sign_dir: float, st: Dictionary) -> void:
+	_hotas_map[st["action"]] = {"kind": "axis", "dev": dev_id, "axis": axis, "dir": sign_dir}
+	if st["opp"] != "":
+		_hotas_map[st["opp"]] = {"kind": "axis", "dev": dev_id, "axis": axis, "dir": -sign_dir}
+	_advance_hotas_step()
+
+func _record_hotas_btn(dev_id: int, btn: int, st: Dictionary) -> void:
+	_hotas_map[st["action"]] = {"kind": "btn", "dev": dev_id, "btn": btn}
+	_advance_hotas_step()
+
+func _advance_hotas_step() -> void:
+	_hotas_step += 1
+	if _hotas_step >= HOTAS_STEPS.size():
+		_finish_hotas_wizard()
+	else:
+		_capture_hotas_baselines()
+		_update_hotas_prompt()
+
+func _update_hotas_prompt() -> void:
+	if not _hotas_status or _hotas_step < 0 or _hotas_step >= HOTAS_STEPS.size():
+		return
+	var st: Dictionary = HOTAS_STEPS[_hotas_step]
+	_hotas_status.text = "[%d/%d] %s" % [_hotas_step + 1, HOTAS_STEPS.size(), st["prompt"]]
+
+func _finish_hotas_wizard() -> void:
+	_hotas_step = -1
+	if _hotas_skip_btn:
+		_hotas_skip_btn.visible = false
+	if _hotas_start_btn:
+		_hotas_start_btn.text = "MAP HOTAS"
+	# Clear old joypad bindings for mapped actions and apply the detected HOTAS map live
+	for action_name in _hotas_map.keys():
+		if not InputMap.has_action(action_name):
+			InputMap.add_action(action_name, 0.12)
+		var existing := InputMap.action_get_events(action_name)
+		for ev in existing:
+			if ev is InputEventJoypadMotion or ev is InputEventJoypadButton:
+				InputMap.action_erase_event(action_name, ev)
+		var entry: Dictionary = _hotas_map[action_name]
+		if entry["kind"] == "axis":
+			var me := InputEventJoypadMotion.new()
+			me.device = entry["dev"]
+			me.axis = entry["axis"]
+			me.axis_value = entry["dir"]
+			InputMap.action_add_event(action_name, me)
+		else:
+			var be := InputEventJoypadButton.new()
+			be.device = entry["dev"]
+			be.button_index = entry["btn"]
+			InputMap.action_add_event(action_name, be)
+	DisplayServer.clipboard_set(JSON.stringify(_hotas_map, "\t"))
+	if _hotas_status:
+		_hotas_status.text = "HOTAS mapped (%d bindings) & copied JSON!" % _hotas_map.size()
 
 func _copy_json_to_clipboard() -> void:
 	if not _world:

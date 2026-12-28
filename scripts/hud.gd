@@ -15,16 +15,25 @@ var _banner_duration: float = 2.4
 var _pause_menu: VBoxContainer
 var _pause_main_box: VBoxContainer
 var _pause_settings_box: VBoxContainer
+var _pause_controls_box: VBoxContainer
+var _controls_btn: Button
+var _controls_status_lbl: Label
+var _controls_profile_btn: Button
+var _controls_profile: String = "gamepad"
+var _controls_row_btns: Dictionary = {}
 var _settings_btn: Button
 var _music_btn: Button
 var _sfx_btn: Button
 var _repeat_btn: Button
 var _back_btn: Button
-var _in_pause_settings: bool = false
+var _pause_view: int = 0 # 0=root, 1=settings, 2=controls
+var _rebind_action: StringName = StringName("")
+var _rebind_baselines: Dictionary = {}
 var _was_paused: bool = false
 
 func _ready() -> void:
 	_ensure_ui_gamepad_bindings()
+	call_deferred("_load_saved_controls")
 	if ship_path != NodePath():
 		_ship = get_node_or_null(ship_path)
 	if world_path != NodePath():
@@ -114,7 +123,7 @@ func _ready() -> void:
 	_settings_btn = _make_vector_button("SETTINGS", mono_font)
 	_settings_btn.pressed.connect(func() -> void:
 		_play_ui_sfx("ui_click")
-		_set_pause_submenu(true)
+		_set_pause_view(1)
 	)
 	_pause_main_box.add_child(_settings_btn)
 
@@ -149,12 +158,131 @@ func _ready() -> void:
 	)
 	_pause_settings_box.add_child(_repeat_btn)
 
+	_controls_btn = _make_vector_button("CONTROLS", mono_font)
+	_controls_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		_refresh_controls_list()
+		_set_pause_view(2)
+	)
+	_pause_settings_box.add_child(_controls_btn)
+
 	_back_btn = _make_vector_button("BACK", mono_font)
 	_back_btn.pressed.connect(func() -> void:
 		_play_ui_sfx("ui_back")
-		_set_pause_submenu(false)
+		_set_pause_view(0)
 	)
 	_pause_settings_box.add_child(_back_btn)
+
+	# Remappable controls submenu (Keyboard / Gamepad / HOTAS, persisted to user://controls.cfg)
+	_pause_controls_box = VBoxContainer.new()
+	_pause_controls_box.add_theme_constant_override("separation", 6)
+	_pause_controls_box.visible = false
+	_pause_menu.add_child(_pause_controls_box)
+
+	_controls_profile_btn = _make_vector_button("DEVICE: GAMEPAD", mono_font)
+	_controls_profile_btn.custom_minimum_size = Vector2(360, 28)
+	_controls_profile_btn.add_theme_font_size_override("font_size", 11)
+	_controls_profile_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		var idx := ControlsConfig.PROFILES.find(_controls_profile)
+		_controls_profile = ControlsConfig.PROFILES[(idx + 1) % ControlsConfig.PROFILES.size()]
+		_refresh_controls_list()
+	)
+	_pause_controls_box.add_child(_controls_profile_btn)
+
+	_controls_status_lbl = Label.new()
+	if mono_font:
+		_controls_status_lbl.add_theme_font_override("font", mono_font)
+	_controls_status_lbl.add_theme_font_size_override("font_size", 11)
+	_controls_status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_controls_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.38, 0.95))
+	_controls_status_lbl.text = "SELECT ACTION TO REBIND"
+	_pause_controls_box.add_child(_controls_status_lbl)
+
+	var ctrl_scroll := ScrollContainer.new()
+	ctrl_scroll.custom_minimum_size = Vector2(360, 230)
+	ctrl_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_pause_controls_box.add_child(ctrl_scroll)
+
+	var ctrl_pad := MarginContainer.new()
+	ctrl_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ctrl_pad.add_theme_constant_override("margin_right", 10)
+	ctrl_scroll.add_child(ctrl_pad)
+
+	var ctrl_list := VBoxContainer.new()
+	ctrl_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ctrl_list.add_theme_constant_override("separation", 5)
+	ctrl_pad.add_child(ctrl_list)
+
+	for item in ControlsConfig.ACTIONS:
+		var act_id := StringName(item["id"])
+		var btn := _make_vector_button("%s : %s" % [item["label"], ControlsConfig.format_action_for_profile(_controls_profile, act_id)], mono_font)
+		btn.custom_minimum_size = Vector2(340, 28)
+		btn.add_theme_font_size_override("font_size", 11)
+		btn.pressed.connect(func() -> void: _begin_rebind(act_id, String(item["label"])))
+		ctrl_list.add_child(btn)
+		_controls_row_btns[act_id] = btn
+
+	var ctrl_footer := HBoxContainer.new()
+	ctrl_footer.add_theme_constant_override("separation", 8)
+	_pause_controls_box.add_child(ctrl_footer)
+
+	var reset_btn := _make_vector_button("RESET DEFAULTS", mono_font)
+	reset_btn.custom_minimum_size = Vector2(176, 30)
+	reset_btn.add_theme_font_size_override("font_size", 11)
+	reset_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		ControlsConfig.reset_profile_to_defaults(_controls_profile)
+		_refresh_controls_list()
+		if _controls_status_lbl:
+			_controls_status_lbl.text = "%s DEFAULTS RESTORED" % _controls_profile.to_upper()
+	)
+	ctrl_footer.add_child(reset_btn)
+
+	var ctrl_back := _make_vector_button("BACK", mono_font)
+	ctrl_back.custom_minimum_size = Vector2(176, 30)
+	ctrl_back.add_theme_font_size_override("font_size", 11)
+	ctrl_back.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_back")
+		_rebind_action = StringName("")
+		_set_pause_view(1)
+	)
+	ctrl_footer.add_child(ctrl_back)
+
+func _load_saved_controls() -> void:
+	_controls_profile = ControlsConfig.get_active_joy_profile()
+	ControlsConfig.load_all()
+	_refresh_controls_list()
+
+func _refresh_controls_list() -> void:
+	if _controls_profile_btn:
+		_controls_profile_btn.text = "DEVICE: %s (CLICK TO SWITCH)" % _controls_profile.to_upper()
+	for item in ControlsConfig.ACTIONS:
+		var act_id := StringName(item["id"])
+		var btn: Button = _controls_row_btns.get(act_id) as Button
+		if btn:
+			btn.text = "%s : %s" % [item["label"], ControlsConfig.format_action_for_profile(_controls_profile, act_id)]
+
+func _begin_rebind(action: StringName, label_text: String) -> void:
+	_play_ui_sfx("ui_click")
+	_rebind_action = action
+	_rebind_baselines.clear()
+	for id in Input.get_connected_joypads():
+		for ax in range(8):
+			_rebind_baselines["%d:%d" % [id, ax]] = Input.get_joy_axis(id, ax)
+	if _controls_status_lbl:
+		_controls_status_lbl.text = "PRESS KEY / BTN / AXIS FOR %s (ESC CANCEL)" % label_text
+
+func _finish_rebind(ev: InputEvent) -> void:
+	if _rebind_action == StringName(""):
+		return
+	var act := _rebind_action
+	_rebind_action = StringName("")
+	ControlsConfig.save_profile_binding(_controls_profile, act, ev)
+	_play_ui_sfx("ui_click")
+	_refresh_controls_list()
+	if _controls_status_lbl:
+		_controls_status_lbl.text = "[%s] %s -> %s" % [_controls_profile.to_upper(), String(act).to_upper(), ControlsConfig.format_event(ev)]
 
 func _play_ui_sfx(id: String) -> void:
 	if _world and _world.has_method("play_sfx"):
@@ -177,28 +305,70 @@ func _ensure_ui_gamepad_bindings() -> void:
 		if not InputMap.action_has_event(action, ev):
 			InputMap.action_add_event(action, ev)
 
-func _set_pause_submenu(in_settings: bool) -> void:
-	_in_pause_settings = in_settings
+func _set_pause_view(view_idx: int) -> void:
+	_pause_view = view_idx
+	if _pause_menu:
+		if view_idx == 2:
+			_pause_menu.anchor_top = 0.42
+			_pause_menu.anchor_bottom = 0.42
+			_pause_menu.offset_left = -180
+			_pause_menu.offset_right = 180
+		else:
+			_pause_menu.anchor_top = 0.56
+			_pause_menu.anchor_bottom = 0.56
+			_pause_menu.offset_left = -110
+			_pause_menu.offset_right = 110
 	if _pause_main_box:
-		_pause_main_box.visible = not in_settings
+		_pause_main_box.visible = view_idx == 0
 	if _pause_settings_box:
-		_pause_settings_box.visible = in_settings
+		_pause_settings_box.visible = view_idx == 1
+	if _pause_controls_box:
+		_pause_controls_box.visible = view_idx == 2
 	_focus_active_pause_btn()
 
 func _input(event: InputEvent) -> void:
 	var paused: bool = _world != null and _world.has_method("is_paused") and _world.is_paused()
 	if not paused:
 		return
+	# Active rebind listener (captures physical key or joypad/HOTAS button)
+	if _rebind_action != StringName(""):
+		if event is InputEventKey and event.pressed and not event.echo:
+			if event.physical_keycode == KEY_ESCAPE:
+				_rebind_action = StringName("")
+				_play_ui_sfx("ui_back")
+				if _controls_status_lbl:
+					_controls_status_lbl.text = "CANCELLED"
+			else:
+				var ke := InputEventKey.new()
+				ke.physical_keycode = event.physical_keycode
+				_finish_rebind(ke)
+			get_viewport().set_input_as_handled()
+			return
+		elif event is InputEventJoypadButton and event.pressed:
+			var be := InputEventJoypadButton.new()
+			be.device = event.device
+			be.button_index = event.button_index
+			_finish_rebind(be)
+			get_viewport().set_input_as_handled()
+			return
+		return
 	if event.is_action_pressed("ui_cancel"):
-		if _in_pause_settings:
+		if _pause_view == 2:
 			_play_ui_sfx("ui_back")
-			_set_pause_submenu(false)
+			_set_pause_view(1)
+		elif _pause_view == 1:
+			_play_ui_sfx("ui_back")
+			_set_pause_view(0)
 		elif _world and _world.has_method("resume_game"):
 			_world.resume_game()
 		get_viewport().set_input_as_handled()
 
 func _focus_active_pause_btn() -> void:
-	if _in_pause_settings:
+	if _pause_view == 2:
+		var first_btn: Button = _controls_row_btns.get(StringName(ControlsConfig.ACTIONS[0]["id"])) as Button
+		if first_btn:
+			first_btn.grab_focus()
+	elif _pause_view == 1:
 		if _music_btn:
 			_music_btn.grab_focus()
 	else:
@@ -296,12 +466,29 @@ func _process(delta: float) -> void:
 
 	var paused: bool = _world != null and _world.has_method("is_paused") and _world.is_paused()
 	if not paused:
-		_in_pause_settings = false
+		_pause_view = 0
+		_rebind_action = StringName("")
 	if _pause_menu:
 		_pause_menu.visible = paused
 		if paused:
 			if not _was_paused:
-				_set_pause_submenu(false)
+				_set_pause_view(0)
+			if _rebind_action != StringName(""):
+				for id in Input.get_connected_joypads():
+					for ax in range(8):
+						var key := "%d:%d" % [id, ax]
+						var base: float = float(_rebind_baselines.get(key, 0.0))
+						var cur: float = Input.get_joy_axis(id, ax)
+						var d := cur - base
+						if absf(d) > 0.45:
+							var ae := InputEventJoypadMotion.new()
+							ae.device = id
+							ae.axis = ax as JoyAxis
+							ae.axis_value = 1.0 if d > 0.0 else -1.0
+							_finish_rebind(ae)
+							break
+					if _rebind_action == StringName(""):
+						break
 			if _music_btn and _world.has_method("is_music_enabled"):
 				_music_btn.text = "MUSIC: ON" if _world.is_music_enabled() else "MUSIC: OFF"
 			if _sfx_btn and _world.has_method("is_sfx_enabled"):

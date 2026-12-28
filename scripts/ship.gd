@@ -784,6 +784,9 @@ func _setup_input_map() -> void:
 	_ensure_key_action("boost", [KEY_SPACE])
 	_ensure_joy_axis("boost", JOY_AXIS_TRIGGER_RIGHT, 1.0)
 
+	_ensure_key_action("pause", [KEY_P])
+	_ensure_joy_button("pause", JOY_BUTTON_START)
+
 func _ensure_key_action(action: StringName, keys: Array) -> void:
 	if not InputMap.has_action(action):
 		InputMap.add_action(action, 0.15)

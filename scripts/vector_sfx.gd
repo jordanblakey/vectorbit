@@ -120,7 +120,6 @@ func _pokey_hyperspace_charge(arm_dur: float, tail_dur: float, amp: float) -> Au
 	var arm_samples := int(SAMPLE_RATE * arm_dur)
 	var samples := PackedFloat32Array()
 	samples.resize(count)
-	var total_ticks := maxf(8.0, roundf(total_dur * TICK_HZ))
 
 	var p_lead := 0.0
 	var p_sub := 0.0
