@@ -28,12 +28,12 @@ const ACTIONS := [
 
 const TFLIGHT_HOTAS_ONE_SDL := (
 	"0300a0394f0400008db6000000000000,Thrustmaster T.Flight Hotas One,"
-	+ "platform:Windows,"
-	+ "a:b0,b:b1,x:b2,y:b3,"
-	+ "leftshoulder:b4,rightshoulder:b5,back:b6,start:b11,"
-	+ "leftstick:b8,rightstick:b9,guide:b10,"
-	+ "dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,"
-	+ "leftx:a0,lefty:a1,rightx:a5,righty:a2,"
+	+"platform:Windows,"
+	+"a:b0,b:b1,x:b2,y:b3,"
+	+"leftshoulder:b4,rightshoulder:b5,back:b6,start:b11,"
+	+"leftstick:b8,rightstick:b9,guide:b10,"
+	+"dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8,"
+	+"leftx:a0,lefty:a1,rightx:a5,righty:a2,"
 )
 
 static var _joy_mappings_registered := false
@@ -51,17 +51,17 @@ static func register_hotas_mappings() -> void:
 #   Throttle = forward/back thrust
 #   Hat = translation (Heave Up/Down + Strafe Left/Right)
 const DEFAULT_HOTAS := {
-	"move_forward": {"t": "a", "axis": JOY_AXIS_RIGHT_Y, "dir": -1.0},
+	"move_forward": {"t": "a", "axis": JOY_AXIS_RIGHT_Y, "dir": - 1.0},
 	"move_back": {"t": "a", "axis": JOY_AXIS_RIGHT_Y, "dir": 1.0},
 	"move_left": {"t": "b", "btn": JOY_BUTTON_DPAD_LEFT},
 	"move_right": {"t": "b", "btn": JOY_BUTTON_DPAD_RIGHT},
 	"move_up": {"t": "b", "btn": JOY_BUTTON_DPAD_UP},
 	"move_down": {"t": "b", "btn": JOY_BUTTON_DPAD_DOWN},
 	"pitch_up": {"t": "a", "axis": JOY_AXIS_LEFT_Y, "dir": 1.0},
-	"pitch_down": {"t": "a", "axis": JOY_AXIS_LEFT_Y, "dir": -1.0},
-	"turn_left": {"t": "a", "axis": JOY_AXIS_LEFT_X, "dir": -1.0},
+	"pitch_down": {"t": "a", "axis": JOY_AXIS_LEFT_Y, "dir": - 1.0},
+	"turn_left": {"t": "a", "axis": JOY_AXIS_LEFT_X, "dir": - 1.0},
 	"turn_right": {"t": "a", "axis": JOY_AXIS_LEFT_X, "dir": 1.0},
-	"roll_left": {"t": "a", "axis": JOY_AXIS_RIGHT_X, "dir": -1.0},
+	"roll_left": {"t": "a", "axis": JOY_AXIS_RIGHT_X, "dir": - 1.0},
 	"roll_right": {"t": "a", "axis": JOY_AXIS_RIGHT_X, "dir": 1.0},
 	"boost": {"t": "b", "btn": JOY_BUTTON_A},
 	"brake": {"t": "b", "btn": JOY_BUTTON_Y},
@@ -70,15 +70,15 @@ const DEFAULT_HOTAS := {
 }
 
 const DEFAULT_GAMEPAD := {
-	"move_forward": {"t": "a", "axis": JOY_AXIS_LEFT_Y, "dir": -1.0},
+	"move_forward": {"t": "a", "axis": JOY_AXIS_LEFT_Y, "dir": - 1.0},
 	"move_back": {"t": "a", "axis": JOY_AXIS_LEFT_Y, "dir": 1.0},
-	"move_left": {"t": "a", "axis": JOY_AXIS_LEFT_X, "dir": -1.0},
+	"move_left": {"t": "a", "axis": JOY_AXIS_LEFT_X, "dir": - 1.0},
 	"move_right": {"t": "a", "axis": JOY_AXIS_LEFT_X, "dir": 1.0},
 	"move_up": {"t": "b", "btn": JOY_BUTTON_Y},
 	"move_down": {"t": "b", "btn": JOY_BUTTON_B},
-	"pitch_up": {"t": "a", "axis": JOY_AXIS_RIGHT_Y, "dir": -1.0},
+	"pitch_up": {"t": "a", "axis": JOY_AXIS_RIGHT_Y, "dir": - 1.0},
 	"pitch_down": {"t": "a", "axis": JOY_AXIS_RIGHT_Y, "dir": 1.0},
-	"turn_left": {"t": "a", "axis": JOY_AXIS_RIGHT_X, "dir": -1.0},
+	"turn_left": {"t": "a", "axis": JOY_AXIS_RIGHT_X, "dir": - 1.0},
 	"turn_right": {"t": "a", "axis": JOY_AXIS_RIGHT_X, "dir": 1.0},
 	"roll_left": {"t": "b", "btn": JOY_BUTTON_LEFT_SHOULDER},
 	"roll_right": {"t": "b", "btn": JOY_BUTTON_RIGHT_SHOULDER},
