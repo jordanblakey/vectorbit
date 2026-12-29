@@ -10,6 +10,7 @@ extends Node3D
 @export_range(0.2, 2.0, 0.05) var star_intensity: float = 1.1
 @export_range(0.0, 1.0, 0.05) var star_variance: float = 0.6
 @export_range(0.0, 1.0, 0.05) var star_color_variance: float = 0.4
+@export_range(0.0, 1.0, 0.05) var star_trail_strength: float = 0.0
 @export_range(0.0, 0.96, 0.01) var persistence: float = 0.0
 @export_range(0, 120, 1) var extra_landmarks: int = 0
 @export_range(0, 3000, 10) var extra_icosahedrons: int = 0
@@ -43,6 +44,8 @@ var _stars: Array[Vector3] = []
 var _star_sizes: Array[float] = []
 var _star_seeds: Array[float] = []
 var _star_color_seeds: Array[float] = []
+var _cam_basis_history: Array[Basis] = []
+const STAR_TRAIL_HISTORY_LEN: int = 12
 var _landmarks: Array[Dictionary] = []
 var _stress_landmarks: Array[Dictionary] = []
 var _stress_icosahedrons: Array[Dictionary] = []
@@ -1246,16 +1249,27 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 	tail_col.a = 0.12
 
 	var cam_inv := cam_xform.affine_inverse()
-	var vp_size := get_viewport().get_visible_rect().size
-	var win := get_window()
-	if win and win.size.x > 0 and win.size.y > 0:
-		vp_size = Vector2(win.size)
+	var cam_basis_inv := cam_xform.basis.inverse()
+	# Maintain rolling camera rotation history for true curved astrophotography star trails
+	if not _is_paused and streak <= 0.005:
+		_cam_basis_history.push_front(cam_basis_inv)
+		if _cam_basis_history.size() > STAR_TRAIL_HISTORY_LEN:
+			_cam_basis_history.resize(STAR_TRAIL_HISTORY_LEN)
+	elif streak > 0.005:
+		_cam_basis_history.clear()
+
+	# Always project 2D stars against BeamViewport's actual render size (NOT raw win.size,
+	# which shifts the starfield center off into the bottom-right corner on >1080p / HiDPI displays!)
+	var vp_size := Vector2(_beam_vp.size) if _beam_vp else Vector2(_get_target_vp_size())
 	var center := vp_size * 0.5
 	var fov := 72.0
 	var cam: Camera3D = _ship.get_camera()
 	if cam:
 		fov = cam.fov
 	var focal_px := (vp_size.y * 0.5) / maxf(tan(deg_to_rad(fov * 0.5)), 0.001)
+	var trail_count := _cam_basis_history.size()
+	var draw_trails := star_trail_strength > 0.01 and trail_count > 1 and streak <= 0.005
+	var trail_limit := maxi(1, int(round(float(trail_count - 1) * star_trail_strength)))
 
 	for i in range(_stars.size()):
 		var p := ship_pos + _stars[i]
@@ -1318,6 +1332,33 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 			)
 			var sp := Vector2(sx, sy)
 			_renderer.add_segment_2d(sp, sp + Vector2(0.12, 0.0), star_col, width_var)
+
+			# Long-exposure astrophotography star trail: trace this exact same camera-relative ray
+			# backward through recent camera rotations so every trail is a smooth kink-free curve.
+			if draw_trails and v_seed > 0.35:
+				var star_rel: Vector3 = p - cam_xform.origin
+				var old_b_inv: Basis = _cam_basis_history[trail_limit]
+				var old_local: Vector3 = old_b_inv * star_rel
+				if -old_local.z > 2.0:
+					var ox := center.x + (old_local.x / -old_local.z) * focal_px
+					var oy := center.y - (old_local.y / -old_local.z) * focal_px
+					var arc_px := sp.distance_to(Vector2(ox, oy))
+					if arc_px > 2.5 and arc_px < vp_size.x * 0.6:
+						var prev_pt := sp
+						var h_idx := 1
+						while h_idx <= trail_limit:
+							var hb_inv: Basis = _cam_basis_history[h_idx]
+							var hl: Vector3 = hb_inv * star_rel
+							if -hl.z <= 2.0:
+								break
+							var cur_pt := Vector2(center.x + (hl.x / -hl.z) * focal_px, center.y - (hl.y / -hl.z) * focal_px)
+							var u := float(h_idx) / float(trail_limit)
+							var t_alpha := (1.0 - u) * (1.0 - u) * 0.68 * star_trail_strength
+							if t_alpha > 0.015:
+								var t_col := Color(star_col.r, star_col.g, star_col.b, star_col.a * t_alpha)
+								_renderer.add_segment_2d(prev_pt, cur_pt, t_col, maxf(width_var * lerpf(0.55, 0.25, u), 0.7))
+							prev_pt = cur_pt
+							h_idx += 1
 
 func _draw_landmarks() -> void:
 	_draw_landmark_list(_landmarks)

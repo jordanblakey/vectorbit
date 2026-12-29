@@ -246,6 +246,7 @@ func _build_ui() -> void:
 	_add_slider(vbox, "star_intensity", "Star Intensity", 0.2, 2.2, 0.05, mono_font)
 	_add_slider(vbox, "star_variance", "Star Variance", 0.0, 1.0, 0.05, mono_font)
 	_add_slider(vbox, "star_color_variance", "Star Color Variance", 0.0, 1.0, 0.05, mono_font)
+	_add_slider(vbox, "star_trail_strength", "Star Trails", 0.0, 1.0, 0.05, mono_font)
 	_add_slider(vbox, "extra_landmarks", "Stress Objects", 0.0, 120.0, 5.0, mono_font)
 	_add_slider(vbox, "extra_icosahedrons", "CPU Icosahedrons", 0.0, 3000.0, 50.0, mono_font)
 	_add_slider(vbox, "gpu_instanced_icos", "GPU Instanced Icos", 0.0, 3000.0, 50.0, mono_font)
@@ -530,6 +531,8 @@ func _on_slider_changed(key: String, v: float) -> void:
 			_world.set("star_variance", v)
 		"star_color_variance":
 			_world.set("star_color_variance", v)
+		"star_trail_strength":
+			_world.set("star_trail_strength", v)
 		"extra_landmarks":
 			if _world.has_method("set_extra_landmarks"): _world.set_extra_landmarks(int(v))
 		"extra_icosahedrons":

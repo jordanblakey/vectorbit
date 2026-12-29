@@ -319,9 +319,11 @@ func _physics_process(delta: float) -> void:
 
 	global_position += velocity * delta + jump_move
 
-	# --- Smooth 3rd-person chase camera (centers directly behind ship reticle while arming/warping) ---
-	var aim_target := 1.0 if (_jump_arming or _jump_timer > 0.0 or _jump_holding) else 0.0
-	var aim_rate := 7.5 if aim_target > 0.5 else 5.0
+	# --- Smooth 3rd-person chase camera (centers directly behind ship while arming/warping OR sustained rolling) ---
+	var warp_aim := 1.0 if (_jump_arming or _jump_timer > 0.0 or _jump_holding) else 0.0
+	var roll_aim := clampf((absf(_roll_velocity) - 0.25) / 1.5, 0.0, 1.0)
+	var aim_target := maxf(warp_aim, roll_aim * roll_aim)
+	var aim_rate := 7.5 if warp_aim > 0.5 else (3.6 if roll_aim > 0.1 else 4.2)
 	_cam_aim_blend = lerpf(_cam_aim_blend, aim_target, 1.0 - exp(-aim_rate * delta))
 	if _camera_rig and _camera_rig.is_inside_tree():
 		var follow_mult := lerpf(1.0, 3.2, _cam_aim_blend)
