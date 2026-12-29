@@ -45,6 +45,8 @@ var _star_sizes: Array[float] = []
 var _star_seeds: Array[float] = []
 var _star_color_seeds: Array[float] = []
 var _cam_basis_history: Array[Basis] = []
+var _roll_trail_blend: float = 0.0
+var _roll_hold_time: float = 0.0
 const STAR_TRAIL_HISTORY_LEN: int = 12
 var _landmarks: Array[Dictionary] = []
 var _stress_landmarks: Array[Dictionary] = []
@@ -1268,8 +1270,23 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 		fov = cam.fov
 	var focal_px := (vp_size.y * 0.5) / maxf(tan(deg_to_rad(fov * 0.5)), 0.001)
 	var trail_count := _cam_basis_history.size()
-	var draw_trails := star_trail_strength > 0.01 and trail_count > 1 and streak <= 0.005
-	var trail_limit := maxi(1, int(round(float(trail_count - 1) * star_trail_strength)))
+	# Naturally fade in astrophotography star trails when holding a sustained roll (~0.35s+)
+	if not _is_paused and streak <= 0.005:
+		var r_vel := absf(float(_ship.get("_roll_velocity"))) if _ship else 0.0
+		if r_vel > 0.85:
+			_roll_hold_time += 1.0 / 60.0
+			if _roll_hold_time > 0.35:
+				_roll_trail_blend = minf(1.0, _roll_trail_blend + 1.0 / 45.0)
+		else:
+			_roll_hold_time = 0.0
+			_roll_trail_blend = maxf(0.0, _roll_trail_blend - 1.0 / 35.0)
+	elif streak > 0.005:
+		_roll_hold_time = 0.0
+		_roll_trail_blend = 0.0
+
+	var effective_trails := maxf(star_trail_strength, _roll_trail_blend * 0.9)
+	var draw_trails := effective_trails > 0.01 and trail_count > 1 and streak <= 0.005
+	var trail_limit := maxi(1, int(round(float(trail_count - 1) * effective_trails)))
 
 	for i in range(_stars.size()):
 		var p := ship_pos + _stars[i]
@@ -1353,7 +1370,7 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 								break
 							var cur_pt := Vector2(center.x + (hl.x / -hl.z) * focal_px, center.y - (hl.y / -hl.z) * focal_px)
 							var u := float(h_idx) / float(trail_limit)
-							var t_alpha := (1.0 - u) * (1.0 - u) * 0.68 * star_trail_strength
+							var t_alpha := (1.0 - u) * (1.0 - u) * 0.68 * effective_trails
 							if t_alpha > 0.015:
 								var t_col := Color(star_col.r, star_col.g, star_col.b, star_col.a * t_alpha)
 								_renderer.add_segment_2d(prev_pt, cur_pt, t_col, maxf(width_var * lerpf(0.55, 0.25, u), 0.7))
