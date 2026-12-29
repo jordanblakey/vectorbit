@@ -326,6 +326,17 @@ func _build_ui() -> void:
 	reset_btn.pressed.connect(_on_reset_pressed)
 	btn_row.add_child(reset_btn)
 
+	var shot_btn := Button.new()
+	shot_btn.text = "TAKE SCREENSHOT"
+	shot_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if mono_font:
+		shot_btn.add_theme_font_override("font", mono_font)
+	shot_btn.add_theme_font_size_override("font_size", 11)
+	shot_btn.focus_mode = Control.FOCUS_NONE
+	_apply_vector_button_style(shot_btn)
+	shot_btn.pressed.connect(_take_screenshot)
+	vbox.add_child(shot_btn)
+
 	_status_label = Label.new()
 	if mono_font:
 		_status_label.add_theme_font_override("font", mono_font)
@@ -655,6 +666,31 @@ func _finish_hotas_wizard() -> void:
 	DisplayServer.clipboard_set(JSON.stringify(_hotas_map, "\t"))
 	if _hotas_status:
 		_hotas_status.text = "HOTAS mapped (%d bindings) & copied JSON!" % _hotas_map.size()
+
+func _take_screenshot() -> void:
+	# Hide the Debug panel & toggle button briefly for a clean shot
+	var was_open := _is_open
+	if _panel:
+		_panel.visible = false
+	if _toggle_btn:
+		_toggle_btn.visible = false
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+
+	var img := get_viewport().get_texture().get_image()
+	var dir_path := ProjectSettings.globalize_path("res://marketing/screenshots")
+	DirAccess.make_dir_recursive_absolute(dir_path)
+	var ts := Time.get_datetime_string_from_system(false, false).replace(":", "-").replace("T", "_")
+	var file_name := "vectorbit_%s.png" % ts
+	var full_path := dir_path.path_join(file_name)
+	var err := img.save_png(full_path)
+
+	if _panel:
+		_panel.visible = was_open
+	if _toggle_btn:
+		_toggle_btn.visible = true
+	if _status_label:
+		_status_label.text = ("Saved marketing/screenshots/" + file_name) if err == OK else ("Screenshot error: %d" % err)
 
 func _copy_json_to_clipboard() -> void:
 	if not _world:

@@ -23,6 +23,7 @@ const ACTIONS := [
 	{"id": "boost", "label": "BOOST"},
 	{"id": "brake", "label": "BRAKE"},
 	{"id": "jump", "label": "HYPERSPACE"},
+	{"id": "star_map", "label": "STAR MAP"},
 	{"id": "pause", "label": "PAUSE"},
 ]
 
@@ -66,6 +67,7 @@ const DEFAULT_HOTAS := {
 	"boost": {"t": "b", "btn": JOY_BUTTON_A},
 	"brake": {"t": "b", "btn": JOY_BUTTON_Y},
 	"jump": {"t": "b", "btn": JOY_BUTTON_B},
+	"star_map": {"t": "b", "btn": JOY_BUTTON_BACK},
 	"pause": {"t": "b", "btn": JOY_BUTTON_START},
 }
 
@@ -85,6 +87,7 @@ const DEFAULT_GAMEPAD := {
 	"boost": {"t": "a", "axis": JOY_AXIS_TRIGGER_RIGHT, "dir": 1.0},
 	"brake": {"t": "a", "axis": JOY_AXIS_TRIGGER_LEFT, "dir": 1.0},
 	"jump": {"t": "b", "btn": JOY_BUTTON_LEFT_STICK},
+	"star_map": {"t": "b", "btn": JOY_BUTTON_BACK},
 	"pause": {"t": "b", "btn": JOY_BUTTON_START},
 }
 
@@ -104,6 +107,7 @@ const DEFAULT_KEYBOARD := {
 	"boost": {"t": "k", "code": KEY_SPACE},
 	"brake": {"t": "k", "code": KEY_SHIFT},
 	"jump": {"t": "k", "code": KEY_V},
+	"star_map": {"t": "k", "code": KEY_G},
 	"pause": {"t": "k", "code": KEY_P},
 }
 

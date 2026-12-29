@@ -31,6 +31,7 @@ extends Node3D
 
 var velocity: Vector3 = Vector3.ZERO
 var block_mouse_capture: bool = false
+var controls_locked: bool = false
 var _mouse_captured: bool = false
 var _pending_mouse_delta: Vector2 = Vector2.ZERO
 var _forward_mag: float = 0.0
@@ -49,6 +50,9 @@ var _jump_arm_timer: float = 0.0
 var _jump_holding: bool = false
 var _jump_hold_time: float = 0.0
 var _jump_dir: Vector3 = Vector3.FORWARD
+var _orbital_lock_active: bool = false
+var _orbit_cam_blend: float = 0.0
+var _orbit_look_idle: float = 0.0
 var _cam_aim_blend: float = 0.0
 var _fov_was_jumping: bool = false
 var _fov_return_timer: float = 0.0
@@ -133,6 +137,10 @@ func release_mouse() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func _physics_process(delta: float) -> void:
+	if controls_locked:
+		_pending_mouse_delta = Vector2.ZERO
+		_pump_live_audio()
+		return
 	# --- Rotation (Yaw / Pitch / Roll) ---
 	var yaw_input: float = Input.get_axis("turn_right", "turn_left")
 	var pitch_input: float = Input.get_axis("pitch_down", "pitch_up")
@@ -161,6 +169,11 @@ func _physics_process(delta: float) -> void:
 		yaw_delta -= _pending_mouse_delta.x * mouse_sensitivity
 		pitch_delta -= _pending_mouse_delta.y * mouse_sensitivity
 		_pending_mouse_delta = Vector2.ZERO
+
+	if yaw_delta != 0.0 or pitch_delta != 0.0:
+		_orbit_look_idle = 0.0
+	else:
+		_orbit_look_idle = minf(_orbit_look_idle + delta, 20.0)
 
 	if yaw_delta != 0.0:
 		rotate_object_local(Vector3.UP, yaw_delta)
@@ -253,6 +266,60 @@ func _physics_process(delta: float) -> void:
 		else:
 			velocity = velocity.normalized() * current_cap
 
+	# Apply Newtonian gravity AFTER the thruster speed cap so orbital energy is conserved
+	# (otherwise the speed cap artificially bleeds energy and drags orbits into the star!).
+	_orbital_lock_active = false
+	var manual_override := _local_input.length() > 0.08 or boosting_active or braking or (_jump_timer > 0.0 or _jump_holding)
+	if _world and _world.has_method("get_gravity_sources") and not (_jump_timer > 0.0 or _jump_holding):
+		var grav_sources: Array[Dictionary] = _world.get_gravity_sources()
+		for gs in grav_sources:
+			var star_pos: Vector3 = gs["pos"]
+			var to_body: Vector3 = star_pos - global_position
+			var dist := to_body.length()
+			var max_r: float = float(gs["max_r"])
+			if dist > 1.0 and dist < max_r:
+				var min_r: float = float(gs["min_r"])
+				var eff_r := maxf(dist, min_r)
+				var mu: float = float(gs["mu"])
+				var g_accel := mu / (eff_r * eff_r)
+				var edge_fade := clampf((max_r - dist) / (max_r * 0.25), 0.0, 1.0)
+				velocity += (to_body / dist) * (g_accel * edge_fade * delta)
+
+				# Orbital Lock autopilot: ease near the dashed r=260m ring with thrusters off
+				# and RCS aligns you strictly onto the dashed orbital ring plane & velocity.
+				var orbit_r: float = float(gs.get("orbit_r", 260.0))
+				var orbit_normal: Vector3 = gs.get("orbit_normal", Vector3.UP)
+				if not manual_override and dist >= 210.0 and dist <= 320.0 and velocity.length() < 80.0:
+					_orbital_lock_active = true
+					var rel_pos := global_position - star_pos
+					# Project position onto the dashed blue ring's exact plane
+					var plane_err := rel_pos.dot(orbit_normal)
+					var in_plane := rel_pos - orbit_normal * plane_err
+					var radial_out := in_plane.normalized() if in_plane.length_squared() > 0.01 else (-to_body) / dist
+					var tang_dir := orbit_normal.cross(radial_out).normalized()
+					# Match whichever travel direction (CW / CCW) the player arrived with
+					if velocity.dot(tang_dir) < 0.0:
+						tang_dir = -tang_dir
+					var target_spd := sqrt(mu / orbit_r) # Exact circular speed = 45.0 m/s
+					var radial_err := orbit_r - in_plane.length()
+					var target_vel := tang_dir * target_spd + radial_out * clampf(radial_err * 0.65, -14.0, 14.0) - orbit_normal * clampf(plane_err * 0.75, -14.0, 14.0)
+					var dv := target_vel - velocity
+					velocity += dv * clampf(2.2 * delta, 0.0, 1.0)
+
+					# Show gentle opposing RCS correction jets + hiss audio during orbital burns
+					var local_dv := transform.basis.inverse() * dv
+					_strafe_val = lerpf(_strafe_val, clampf(local_dv.x / 10.0, -0.55, 0.55), rcs_rate)
+					_vertical_val = lerpf(_vertical_val, clampf(local_dv.y / 10.0, -0.55, 0.55), rcs_rate)
+
+					# Let the player freely look around in orbit; only gently re-align to the horizon
+					# after ~10s of no look input, ramping smoothly back in instead of jerking the stick.
+					if _orbit_look_idle > 10.0:
+						var align_ramp := clampf((_orbit_look_idle - 10.0) / 1.5, 0.0, 1.0)
+						var orbit_fwd := (tang_dir - radial_out * 0.34).normalized()
+						var horiz_quat := Basis.looking_at(orbit_fwd, radial_out).get_rotation_quaternion()
+						var cur_q := transform.basis.get_rotation_quaternion()
+						transform.basis = Basis(cur_q.slerp(horiz_quat, clampf((1.8 * align_ramp) * delta, 0.0, 1.0))).orthonormalized()
+
 	# --- Lightspeed Jump (X button / V key; hold to arm boresight reticle, keep holding to warp!) ---
 	if _jump_cooldown_timer > 0.0:
 		_jump_cooldown_timer = maxf(0.0, _jump_cooldown_timer - delta)
@@ -338,15 +405,21 @@ func _physics_process(delta: float) -> void:
 		var smooth_quat := cur_quat.slerp(target_quat, rot_alpha)
 		_camera_rig.transform.basis = Basis(smooth_quat.slerp(target_quat, _cam_aim_blend * _cam_aim_blend)).orthonormalized()
 		if _camera:
+			_orbit_cam_blend = lerpf(_orbit_cam_blend, 1.0 if _orbital_lock_active else 0.0, 1.0 - exp(-2.5 * delta))
 			var aim_offset := Vector3(0.0, 0.08, 8.2)
-			var cur_offset := camera_offset.lerp(aim_offset, _cam_aim_blend)
-			var cur_look := Vector3(0.0, 0.35, -6.0).lerp(Vector3(0.0, 0.08, -100.0), _cam_aim_blend)
+			var orbit_offset := Vector3(3.2, 5.4, 12.2)
+			var base_offset := camera_offset.lerp(orbit_offset, _orbit_cam_blend)
+			var cur_offset := base_offset.lerp(aim_offset, _cam_aim_blend)
+			var orbit_look := Vector3(-0.6, -3.4, -9.5)
+			var base_look := Vector3(0.0, 0.35, -6.0).lerp(orbit_look, _orbit_cam_blend)
+			var cur_look := base_look.lerp(Vector3(0.0, 0.08, -100.0), _cam_aim_blend)
 			_camera.transform = Transform3D(Basis.looking_at((cur_look - cur_offset).normalized(), Vector3.UP), cur_offset)
-	# Tie camera FOV strictly to ACTUAL ship speed + brief warp FOV kick during lightspeed jump
+	# Tie camera FOV strictly to ACTUAL ship speed + orbital lock wide cinematic view + warp kick
 	if _camera:
 		var spd_ratio := clampf((velocity.length() - max_speed) / maxf(boost_max_speed - max_speed, 1.0), 0.0, 1.0)
 		var jump_kick := get_jump_streak() * 34.0
-		var target_fov := lerpf(72.0, 82.0, spd_ratio) + jump_kick
+		var orbit_fov := _orbit_cam_blend * 16.0
+		var target_fov := lerpf(72.0, 82.0, spd_ratio) + orbit_fov + jump_kick
 		var is_jumping := jump_kick > 0.1
 		if _fov_was_jumping and not is_jumping:
 			_fov_return_from = _camera.fov
@@ -480,6 +553,9 @@ func get_boost_cooldown() -> float:
 
 func is_warping() -> bool:
 	return _jump_timer > 0.0 or _jump_holding
+
+func is_orbital_locked() -> bool:
+	return _orbital_lock_active
 
 func get_jump_arm_progress() -> float:
 	if not _jump_arming:
@@ -785,6 +861,9 @@ func _setup_input_map() -> void:
 
 	_ensure_key_action("boost", [KEY_SPACE])
 	_ensure_joy_axis("boost", JOY_AXIS_TRIGGER_RIGHT, 1.0)
+
+	_ensure_key_action("star_map", [KEY_G])
+	_ensure_joy_button("star_map", JOY_BUTTON_BACK)
 
 	_ensure_key_action("pause", [KEY_P])
 	_ensure_joy_button("pause", JOY_BUTTON_START)

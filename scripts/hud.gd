@@ -82,7 +82,7 @@ func _ready() -> void:
 		"KEYBOARD + MOUSE",
 		"  WASD: THRUST / STRAFE | E/Q: UP/DOWN | Z/C: ROLL",
 		"  ARROWS OR MOUSE: PITCH / YAW | SPACE: BOOST | SHIFT: BRAKE | V: JUMP",
-		"  P: PAUSE | M: MUTE | N: NEXT TRACK | R: RESET",
+		"  P: PAUSE | G: STAR MAP | M: MUTE | N: NEXT TRACK | R: RESET",
 	])
 	top_left.add_child(_controls_label)
 
@@ -460,6 +460,8 @@ func _process(delta: float) -> void:
 			status_str = "  |  WARP %.1fs" % jcd if jcd > 0.05 else "  |  WARP READY"
 	if _ship.has_method("is_boosting") and _ship.is_boosting():
 		status_str += "  |  BOOST!"
+	elif _ship.has_method("is_orbital_locked") and _ship.is_orbital_locked():
+		status_str += "  |  ORBITAL LOCK: VEGA"
 	var time_str := ""
 	if _world and _world.has_method("get_run_time"):
 		var rt: float = _world.get_run_time()

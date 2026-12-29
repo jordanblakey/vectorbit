@@ -53,6 +53,7 @@ var _stress_landmarks: Array[Dictionary] = []
 var _stress_icosahedrons: Array[Dictionary] = []
 var _gpu_ico_mmi: MultiMeshInstance3D
 var _gpu_single_mesh_inst: MeshInstance3D
+var _vega_well_mesh_inst: MeshInstance3D
 var _gpu_line_mat: ShaderMaterial
 var _gpu_beam_mat: ShaderMaterial
 var _gates: Array[Dictionary] = []
@@ -62,6 +63,7 @@ var _timer_running: bool = false
 var _run_start_usec: int = 0
 var _pause_start_usec: int = 0
 var _is_paused: bool = false
+var _star_map_open: bool = false
 var _run_time: float = 0.0
 var _best_time: float = -1.0
 const SAVE_PATH := "user://save.cfg"
@@ -147,6 +149,77 @@ func _ready() -> void:
 	_queue_vector_banner("FLY THROUGH GATES", 3.8)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _star_map_open:
+		if event is InputEventMouseButton and event.pressed:
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				var click_pos: Vector2 = event.position
+				var win_sz := get_viewport().get_visible_rect().size
+				var bm_sz := Vector2(_beam_vp.size) if _beam_vp else win_sz
+				if win_sz.x > 0.0 and win_sz.y > 0.0:
+					click_pos = click_pos * (bm_sz / win_sz)
+				if StarMap.try_pick_at(click_pos) and _sfx:
+					_sfx.play("ui_click", -9.0)
+				get_viewport().set_input_as_handled()
+				return
+			elif event.button_index == MOUSE_BUTTON_RIGHT:
+				StarMap.clear_waypoint()
+				if _sfx:
+					_sfx.play("ui_back", -10.0)
+				get_viewport().set_input_as_handled()
+				return
+		elif event is InputEventKey and event.pressed and not event.echo:
+			var mpk: Key = event.physical_keycode
+			if mpk == KEY_G or mpk == KEY_ESCAPE:
+				_toggle_star_map()
+				get_viewport().set_input_as_handled()
+				return
+			elif mpk == KEY_LEFT or mpk == KEY_A:
+				StarMap.cycle_selection(-1)
+				if _sfx: _sfx.play("ui_move", -11.0)
+				get_viewport().set_input_as_handled()
+				return
+			elif mpk == KEY_RIGHT or mpk == KEY_D:
+				StarMap.cycle_selection(1)
+				if _sfx: _sfx.play("ui_move", -11.0)
+				get_viewport().set_input_as_handled()
+				return
+			elif mpk == KEY_ENTER or mpk == KEY_KP_ENTER or mpk == KEY_SPACE:
+				if StarMap.confirm_selection() and _sfx:
+					_sfx.play("ui_click", -9.0)
+				get_viewport().set_input_as_handled()
+				return
+			elif mpk == KEY_BACKSPACE:
+				StarMap.clear_waypoint()
+				if _sfx: _sfx.play("ui_back", -10.0)
+				get_viewport().set_input_as_handled()
+				return
+		elif event.is_action_pressed("ui_left"):
+			StarMap.cycle_selection(-1)
+			if _sfx: _sfx.play("ui_move", -11.0)
+			get_viewport().set_input_as_handled()
+			return
+		elif event.is_action_pressed("ui_right"):
+			StarMap.cycle_selection(1)
+			if _sfx: _sfx.play("ui_move", -11.0)
+			get_viewport().set_input_as_handled()
+			return
+		elif event.is_action_pressed("ui_accept"):
+			if StarMap.confirm_selection() and _sfx:
+				_sfx.play("ui_click", -9.0)
+			get_viewport().set_input_as_handled()
+			return
+		elif event.is_action_pressed("star_map"):
+			_toggle_star_map()
+			get_viewport().set_input_as_handled()
+			return
+		elif event.is_action_pressed("ui_cancel"):
+			_toggle_star_map()
+			get_viewport().set_input_as_handled()
+			return
+
+	if event.is_action_pressed("star_map"):
+		_toggle_star_map()
+		return
 	if event.is_action_pressed("pause"):
 		_set_paused(not _is_paused)
 		return
@@ -168,6 +241,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			_next_track()
 		elif pk == KEY_ESCAPE and not (_ship and _ship.is_mouse_captured()):
 			_set_paused(not _is_paused)
+
+func _toggle_star_map() -> void:
+	_star_map_open = not _star_map_open
+	if _ship:
+		_ship.set("controls_locked", _star_map_open)
+		_ship.set("block_mouse_capture", _star_map_open or _is_paused)
+		if _star_map_open and _ship.has_method("release_mouse"):
+			_ship.release_mouse()
+	if _sfx:
+		_sfx.play("ui_click" if _star_map_open else "ui_back", -10.0)
 
 func is_paused() -> bool:
 	return _is_paused
@@ -378,10 +461,25 @@ func get_distance_to_next_gate() -> float:
 
 func get_aim_assist_targets() -> Array[Vector3]:
 	var targets: Array[Vector3] = []
+	var wp := StarMap.get_active_waypoint()
+	if not wp.is_empty():
+		targets.append(wp["world_pos"])
 	if _next_gate_idx < _gates.size():
 		targets.append(_gates[_next_gate_idx]["pos"])
 	targets.append(FAR_CLUSTER_OFFSET)
 	return targets
+
+const VEGA_ORBIT_EULER := Vector3(-0.35, 0.0, -0.4)
+
+func get_gravity_sources() -> Array[Dictionary]:
+	var sources: Array[Dictionary] = []
+	var vega_pos := StarMap.get_node_world_pos("VEGA", FAR_CLUSTER_OFFSET)
+	if vega_pos != Vector3.ZERO:
+		var orbit_normal := Basis.from_euler(VEGA_ORBIT_EULER).y.normalized()
+		# Exact circular orbit at top impulse speed (45 m/s) lies RIGHT on the dashed r = 260m ring:
+		#   mu = v^2 * r = 45^2 * 260 = 526,500
+		sources.append({"pos": vega_pos, "mu": 526500.0, "min_r": 140.0, "max_r": 2500.0, "orbit_r": 260.0, "orbit_normal": orbit_normal})
+	return sources
 
 func get_palette_name() -> String:
 	return _active_palette.palette_name if _active_palette else ""
@@ -602,12 +700,18 @@ func _process(delta: float) -> void:
 	if cam:
 		fov = cam.fov
 
-	# Sync GPU benchmark viewport camera (only renders when either GPU slider > 0)
-	if _gpu_vp:
-		var gpu_active := gpu_instanced_icos > 0 or gpu_mesh_tris > 0
+	# Sync GPU viewport camera (active for VEGA's GPU ghost gravity well OR benchmark sliders)
+	if _gpu_vp and not _star_map_open:
+		var vega_pos := StarMap.get_node_world_pos("VEGA", FAR_CLUSTER_OFFSET)
+		var near_vega := vega_pos != Vector3.ZERO and _ship.global_position.distance_to(vega_pos) < 18000.0
+		var gpu_active := gpu_instanced_icos > 0 or gpu_mesh_tris > 0 or near_vega
 		_gpu_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if gpu_active else SubViewport.UPDATE_DISABLED
 		if _gpu_display:
 			_gpu_display.visible = gpu_active
+		if _vega_well_mesh_inst:
+			_vega_well_mesh_inst.visible = near_vega
+			if near_vega:
+				_vega_well_mesh_inst.rotation.y = _time * 0.025
 		if _gpu_cam and gpu_active:
 			_gpu_cam.global_transform = cam_xform
 			_gpu_cam.fov = fov
@@ -634,12 +738,23 @@ func _process(delta: float) -> void:
 				var nxt: Dictionary = _banner_queue.pop_front()
 				_show_vector_banner(nxt["text"], float(nxt["duration"]), false)
 
+	if _star_map_open:
+		if _gpu_display:
+			_gpu_display.visible = false
+		if _gpu_vp:
+			_gpu_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		StarMap.draw(_renderer, _active_palette, vp_size, scale_factor, _time, _ship.global_position, FAR_CLUSTER_OFFSET)
+		if _beam_display and _beam_vp:
+			_beam_display.texture = _beam_vp.get_texture()
+		return
+
 	_renderer.begin_camera_frame(vp_size, cam_xform, fov, 1.2, 360.0, _time, scale_factor)
 
 	_draw_reference_grid()
 	_draw_starfield(cam_xform)
 	_draw_gates()
 	_draw_landmarks()
+	_draw_visit_star()
 	_ship.draw_vectorscope(_renderer, _active_palette, _time)
 	_draw_waypoint_indicator(vp_size, cam_xform, fov, scale_factor)
 	if _is_paused:
@@ -683,6 +798,10 @@ func _process(delta: float) -> void:
 const FAR_CLUSTER_OFFSET := Vector3(0.0, 0.0, -50000.0)
 
 func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg: float, scale_factor: float) -> void:
+	var wp := StarMap.get_active_waypoint()
+	if not wp.is_empty():
+		var wp_col := _active_palette.accent if String(wp["role"]) == "accent" else _active_palette.quaternary
+		_draw_beacon_indicator(wp["world_pos"], wp_col, vp_size, cam_xform, fov_deg, scale_factor, 1000.0)
 	if _next_gate_idx < _gates.size():
 		_draw_beacon_indicator(_gates[_next_gate_idx]["pos"], _active_palette.quaternary, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
 	# Also mark the 50 km test cluster so you can dial in headings across deep space
@@ -838,6 +957,57 @@ func _setup_gpu_benchmark() -> void:
 	_gpu_single_mesh_inst.custom_aabb = huge_aabb
 	_gpu_single_mesh_inst.position = Vector3(0.0, 14.0, -75.0)
 	_gpu_vp.add_child(_gpu_single_mesh_inst)
+
+	# Silky high-density GPU moire ghost gravity-well funnel underneath VEGA (1 draw call!)
+	var vega_well_mat := ShaderMaterial.new()
+	vega_well_mat.shader = load("res://shaders/vectorscope_gpu_line.gdshader")
+	vega_well_mat.set_shader_parameter("intensity", 1.15)
+	_vega_well_mesh_inst = MeshInstance3D.new()
+	_vega_well_mesh_inst.name = "VegaGravityWell"
+	_vega_well_mesh_inst.material_override = vega_well_mat
+	_vega_well_mesh_inst.custom_aabb = huge_aabb
+	_vega_well_mesh_inst.position = StarMap.get_node_world_pos("VEGA", FAR_CLUSTER_OFFSET)
+	_vega_well_mesh_inst.mesh = _build_vega_ghost_well_mesh()
+	_gpu_vp.add_child(_vega_well_mesh_inst)
+
+func _build_vega_ghost_well_mesh() -> ArrayMesh:
+	var rings := 48
+	var segs := 96
+	var r_inner := 110.0
+	var r_outer := 760.0
+	var line_verts := PackedVector3Array()
+	var line_cols := PackedColorArray()
+	var c_in := _active_palette.quaternary
+	var c_mid := _active_palette.secondary
+	var c_out := _active_palette.primary
+	for r_i in range(rings):
+		var u0 := float(r_i) / float(rings)
+		var u1 := float(r_i + 1) / float(rings)
+		var r0 := lerpf(r_inner, r_outer, pow(u0, 1.35))
+		var r1 := lerpf(r_inner, r_outer, pow(u1, 1.35))
+		var y0 := -250.0 / (1.0 + pow(r0 / 150.0, 1.4)) - 85.0
+		var y1 := -250.0 / (1.0 + pow(r1 / 150.0, 1.4)) - 85.0
+		var col0 := c_in.lerp(c_mid, clampf(u0 * 1.4, 0.0, 1.0)).lerp(c_out, u0 * u0 * 0.7)
+		var col1 := c_in.lerp(c_mid, clampf(u1 * 1.4, 0.0, 1.0)).lerp(c_out, u1 * u1 * 0.7)
+		col0.a = lerpf(0.24, 0.03, u0)
+		col1.a = lerpf(0.24, 0.03, u1)
+		for s in range(segs):
+			var a0 := TAU * float(s) / float(segs)
+			var a1 := TAU * float(s + 1) / float(segs)
+			var p00 := Vector3(cos(a0) * r0, y0, sin(a0) * r0)
+			var p10 := Vector3(cos(a0) * r1, y1, sin(a0) * r1)
+			var p11 := Vector3(cos(a1) * r1, y1, sin(a1) * r1)
+			# Radial + ring + diagonal creates that signature ethereal moire ghost funnel
+			line_verts.append(p00); line_verts.append(p10); line_cols.append(col0); line_cols.append(col1)
+			line_verts.append(p10); line_verts.append(p11); line_cols.append(col1); line_cols.append(col1)
+			line_verts.append(p00); line_verts.append(p11); line_cols.append(col0); line_cols.append(col1)
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = line_verts
+	arr[Mesh.ARRAY_COLOR] = line_cols
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_LINES, arr)
+	return mesh
 
 func _build_unit_ico_beam_mesh() -> ArrayMesh:
 	var topo := VectorscopeGeometry._get_ico_topo()
@@ -1383,6 +1553,47 @@ func _draw_landmarks() -> void:
 		_draw_landmark_list(_stress_landmarks)
 	if not _stress_icosahedrons.is_empty():
 		_draw_landmark_list(_stress_icosahedrons)
+
+func _draw_visit_star() -> void:
+	var star_pos := StarMap.get_node_world_pos("VEGA", FAR_CLUSTER_OFFSET)
+	if star_pos == Vector3.ZERO or not _ship:
+		return
+	var dist := _ship.global_position.distance_to(star_pos)
+	var star_r := 120.0 # Solid, massive scale (no balloon pulsing)
+	var core_col := _active_palette.text.lerp(_active_palette.accent, 0.35)
+	var rim_col := _active_palette.accent.lerp(_active_palette.secondary, 0.25)
+
+	# 1. Core vectorscope star sphere with perspective-exact glowing rim
+	var star_xf := Transform3D(Basis.from_euler(Vector3(0.18, _time * 0.06, 0.0)), star_pos)
+	var segs := _curve_lod_segments(star_pos, star_r, 64)
+	VectorscopeGeometry.draw_sphere_rings(_renderer, star_r, 8, 5, core_col, rim_col, 1.25, 0.0, star_xf, segs)
+
+	# 2. Two vast orbital / Dyson corona rings (high segment count so curves stay silky up close!)
+	if dist < 40000.0:
+		var r1_xf := Transform3D(Basis.from_euler(Vector3(0.45, _time * 0.11, 0.22)), star_pos)
+		var r2_xf := Transform3D(Basis.from_euler(VEGA_ORBIT_EULER), star_pos)
+		var c1 := _active_palette.quaternary
+		c1.a = 0.72
+		var c2 := _active_palette.secondary
+		c2.a = 0.68
+		VectorscopeGeometry.draw_orbit_ellipse(_renderer, 195.0, 195.0, c1, 0.95, 0.0, 0.55, 0.0, 1.0, r1_xf, 128)
+		VectorscopeGeometry.draw_orbit_ellipse(_renderer, 260.0, 260.0, c2, 0.9, 0.24, 0.5, _time * 0.12, 1.0, r2_xf, 160)
+
+	# 3. 16 flickering solar corona flare spikes when within approach range
+	if dist < 12000.0:
+		var flare_col := _active_palette.accent
+		var fade_col := _active_palette.accent
+		fade_col.a = 0.0
+		for i in range(16):
+			var phi := float(i) * (TAU / 16.0) + _time * 0.04
+			var theta := sin(float(i) * 2.13 + 0.5) * 0.65
+			var dir := Vector3(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi)).normalized()
+			var len_f := star_r * (1.28 + 0.28 * absf(sin(_time * 1.9 + float(i) * 1.7)))
+			_renderer.add_segment_3d(
+				star_pos + dir * star_r,
+				star_pos + dir * len_f,
+				flare_col, fade_col, 1.05, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0
+			)
 
 func _curve_lod_segments(world_pos: Vector3, radius: float, max_segs: int = 64) -> int:
 	var cam: Camera3D = _ship.get_camera()
