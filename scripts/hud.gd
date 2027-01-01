@@ -7,12 +7,13 @@ extends CanvasLayer
 var _ship: Node3D
 var _world: Node
 var _stats_label: Label
+var _course_hud_label: Label
 var _banner_label: Label
+var _gravity_minimap: Control
 var _music_player_panel: PanelContainer
 var _music_lcd_lbl: Label
 var _music_name_lbl: Label
 var _music_play_btn: Button
-var _music_like_btn: Button
 var _music_seek_dir: int = 0
 var _music_seek_hold: float = 0.0
 var _music_seek_scrubbed: bool = false
@@ -68,14 +69,23 @@ func _ready() -> void:
 	var top_left := VBoxContainer.new()
 	top_left.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	top_left.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	top_left.add_theme_constant_override("separation", 2)
 	top_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(top_left)
 
+	# Flight / Ship status group (always visible regardless of active course)
 	_stats_label = Label.new()
 	if mono_font:
 		_stats_label.add_theme_font_override("font", mono_font)
 	_stats_label.add_theme_font_size_override("font_size", 14)
 	top_left.add_child(_stats_label)
+
+	# Course HUD group (swappable / hideable per active course)
+	_course_hud_label = Label.new()
+	if mono_font:
+		_course_hud_label.add_theme_font_override("font", mono_font)
+	_course_hud_label.add_theme_font_size_override("font_size", 12)
+	top_left.add_child(_course_hud_label)
 
 	# Centered transient prompt banner ("FLY THROUGH GATES", "GATES RESET")
 	_banner_label = Label.new()
@@ -88,6 +98,24 @@ func _ready() -> void:
 	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner_label.visible = false
 	margin.add_child(_banner_label)
+
+	# Put the hexagonal gravity-well minimap on its own layer BEHIND CRTLayer so it gets
+	# authentic CRT phosphor glow & subtle RGB shift while all text UI stays razor sharp.
+	var minimap_layer := CanvasLayer.new()
+	minimap_layer.name = "GravityMinimapLayer"
+	minimap_layer.layer = 0
+	get_parent().call_deferred("add_child", minimap_layer)
+	_gravity_minimap = _GravityMinimapCanvas.new()
+	_gravity_minimap.anchor_left = 0.0
+	_gravity_minimap.anchor_right = 0.0
+	_gravity_minimap.anchor_top = 1.0
+	_gravity_minimap.anchor_bottom = 1.0
+	_gravity_minimap.offset_left = 18
+	_gravity_minimap.offset_right = 236
+	_gravity_minimap.offset_top = -170
+	_gravity_minimap.offset_bottom = -16
+	_gravity_minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap_layer.add_child(_gravity_minimap)
 
 	# Minimal pure-vector pause menu positioned below the vectorscope PAUSED title
 	_pause_menu = VBoxContainer.new()
@@ -108,7 +136,7 @@ func _ready() -> void:
 	_music_player_panel.anchor_right = 1.0
 	_music_player_panel.anchor_top = 0.0
 	_music_player_panel.anchor_bottom = 0.0
-	_music_player_panel.offset_left = -224
+	_music_player_panel.offset_left = -196
 	_music_player_panel.offset_right = -18
 	_music_player_panel.offset_top = 14
 	_music_player_panel.offset_bottom = 92
@@ -199,17 +227,6 @@ func _ready() -> void:
 	)
 	mp_row.add_child(next_btn)
 
-	_music_like_btn = _make_vector_button("*", mono_font)
-	_music_like_btn.custom_minimum_size = Vector2(28, 22)
-	_music_like_btn.add_theme_font_size_override("font_size", 13)
-	_music_like_btn.tooltip_text = "Star / like current track"
-	_music_like_btn.pressed.connect(func() -> void:
-		_play_ui_sfx("ui_click")
-		if _world and _world.has_method("toggle_current_track_like"):
-			_world.toggle_current_track_like()
-	)
-	mp_row.add_child(_music_like_btn)
-
 	_repeat_btn = _make_vector_button("R", mono_font)
 	_repeat_btn.custom_minimum_size = Vector2(28, 22)
 	_repeat_btn.add_theme_font_size_override("font_size", 10)
@@ -297,8 +314,24 @@ func _ready() -> void:
 	_pause_controls_box.add_child(_controls_status_lbl)
 
 	var ctrl_scroll := ScrollContainer.new()
-	ctrl_scroll.custom_minimum_size = Vector2(360, 230)
+	ctrl_scroll.custom_minimum_size = Vector2(360, 260)
 	ctrl_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var vbar := ctrl_scroll.get_v_scroll_bar()
+	if vbar:
+		var sb_track := StyleBoxFlat.new()
+		sb_track.bg_color = Color(0.02, 0.04, 0.05, 0.55)
+		sb_track.set_corner_radius_all(0)
+		sb_track.content_margin_left = 3
+		sb_track.content_margin_right = 3
+		var sb_grab := StyleBoxFlat.new()
+		sb_grab.bg_color = Color(0.0, 0.85, 0.72, 0.82)
+		sb_grab.set_corner_radius_all(0)
+		var sb_grab_hi := sb_grab.duplicate() as StyleBoxFlat
+		sb_grab_hi.bg_color = Color(0.45, 1.0, 0.88, 1.0)
+		vbar.add_theme_stylebox_override("scroll", sb_track)
+		vbar.add_theme_stylebox_override("grabber", sb_grab)
+		vbar.add_theme_stylebox_override("grabber_highlight", sb_grab_hi)
+		vbar.add_theme_stylebox_override("grabber_pressed", sb_grab_hi)
 	_pause_controls_box.add_child(ctrl_scroll)
 
 	var ctrl_pad := MarginContainer.new()
@@ -404,10 +437,12 @@ func _ensure_ui_gamepad_bindings() -> void:
 
 func _set_pause_view(view_idx: int) -> void:
 	_pause_view = view_idx
+	if _world and _world.has_method("set_pause_title_visible"):
+		_world.set_pause_title_visible(view_idx != 2)
 	if _pause_menu:
 		if view_idx == 2:
-			_pause_menu.anchor_top = 0.42
-			_pause_menu.anchor_bottom = 0.42
+			_pause_menu.anchor_top = 0.22
+			_pause_menu.anchor_bottom = 0.22
 			_pause_menu.offset_left = -180
 			_pause_menu.offset_right = 180
 		else:
@@ -503,6 +538,117 @@ func _make_vector_button(label_text: String, font: Font) -> Button:
 	btn.add_theme_color_override("font_focus_color", Color(1.0, 1.0, 1.0, 1.0))
 	return btn
 
+class _GravityMinimapCanvas extends Control:
+	var _world: Node
+	var _ship: Node
+
+	func update_state(world: Node, ship: Node) -> void:
+		_world = world
+		_ship = ship
+		queue_redraw()
+
+	func _eval_pt(nx: float, nz: float, ship_pos: Vector3, world_half: float, map_scale: float, origin: Vector2, sources: Array[Dictionary]) -> Array:
+		var wx := ship_pos.x + nx * world_half
+		var wz := ship_pos.z + nz * world_half
+		var pull := 0.0
+		for gs in sources:
+			var sp: Vector3 = gs["pos"]
+			var dx := wx - sp.x
+			var dz := wz - sp.z
+			var mu_scale := float(gs.get("mu", 526500.0)) / 526500.0
+			# Smooth Plummer potential (C-infinity rounded bowl, zero sharp V-tip at r=0!)
+			var r2_norm := (dx * dx + dz * dz) / (560.0 * 560.0)
+			pull += (mu_scale * 0.72) / sqrt(r2_norm + 0.38)
+		# Soft asymptotic compression avoids any hard clamp crease near the bottom
+		var norm_d := pull / (1.0 + pull * 0.42)
+		var rx := nx * world_half
+		var rz := nz * world_half
+		var ix := (rx - rz) * 0.866 * map_scale
+		var iy := (rx + rz) * 0.40 * map_scale + norm_d * 48.0
+		return [origin + Vector2(ix, iy), clampf(norm_d, 0.0, 1.0)]
+
+	func _draw() -> void:
+		if not _ship or not _world or not _world.has_method("get_gravity_sources"):
+			return
+		var sources: Array[Dictionary] = _world.get_gravity_sources()
+		var ship_pos: Vector3 = _ship.global_position
+		var world_half := 2800.0
+		var n_lines := 14
+		var n_samples := 44
+		var hex_limit := 1.52
+		var map_scale := 72.0 / world_half
+		var origin := Vector2(size.x * 0.5, size.y * 0.44)
+		var pal: VectorscopePalette = _world.get_active_palette() if _world.has_method("get_active_palette") else null
+		var col_flat := pal.quaternary if pal else Color(0.0, 0.79, 0.59, 1.0)
+		col_flat.a = 0.50
+		var col_mid := Color(col_flat.r, col_flat.g, col_flat.b, 0.75)
+		var col_deep := Color(col_flat.r, col_flat.g, col_flat.b, 0.96)
+		var txt_col := pal.text if pal else Color(0.85, 1.0, 0.98, 1.0)
+
+		var fwd_flat := Vector2(-_ship.transform.basis.z.x, -_ship.transform.basis.z.z)
+		if fwd_flat.length_squared() < 0.001:
+			fwd_flat = Vector2(0.0, -1.0)
+		fwd_flat = fwd_flat.normalized()
+
+		# Constant-Z continuous polylines (zero overlapping segment dots!)
+		for gz in range(n_lines + 1):
+			var nz := (float(gz) / float(n_lines)) * 2.0 - 1.0
+			var max_nx := minf(1.0, hex_limit - absf(nz))
+			if max_nx <= 0.02:
+				continue
+			var pts := PackedVector2Array()
+			var cols := PackedColorArray()
+			for s in range(n_samples + 1):
+				var nx := lerpf(-max_nx, max_nx, float(s) / float(n_samples))
+				var arr := _eval_pt(nx, nz, ship_pos, world_half, map_scale, origin, sources)
+				var d: float = float(arr[1])
+				pts.append(arr[0] as Vector2)
+				cols.append(col_flat.lerp(col_mid, clampf(d * 1.9, 0.0, 1.0)).lerp(col_deep, clampf((d - 0.45) * 1.9, 0.0, 1.0)))
+			draw_polyline_colors(pts, cols, 1.25, true)
+
+		# Constant-X continuous polylines (zero overlapping segment dots!)
+		for gx in range(n_lines + 1):
+			var nx := (float(gx) / float(n_lines)) * 2.0 - 1.0
+			var max_nz := minf(1.0, hex_limit - absf(nx))
+			if max_nz <= 0.02:
+				continue
+			var pts := PackedVector2Array()
+			var cols := PackedColorArray()
+			for s in range(n_samples + 1):
+				var nz := lerpf(-max_nz, max_nz, float(s) / float(n_samples))
+				var arr := _eval_pt(nx, nz, ship_pos, world_half, map_scale, origin, sources)
+				var d: float = float(arr[1])
+				pts.append(arr[0] as Vector2)
+				cols.append(col_flat.lerp(col_mid, clampf(d * 1.9, 0.0, 1.0)).lerp(col_deep, clampf((d - 0.45) * 1.9, 0.0, 1.0)))
+			draw_polyline_colors(pts, cols, 1.25, true)
+
+		# Crisp closed outer hexagonal bezel (subdivided so the rim deforms smoothly with nearby wells!)
+		var hex_corners: Array[Vector2] = [
+			Vector2(1.0, -0.52), Vector2(1.0, 0.52), Vector2(0.52, 1.0),
+			Vector2(-0.52, 1.0), Vector2(-1.0, 0.52), Vector2(-1.0, -0.52),
+			Vector2(-0.52, -1.0), Vector2(0.52, -1.0),
+		]
+		var bezel_pts := PackedVector2Array()
+		var bezel_cols := PackedColorArray()
+		var edge_steps := 16
+		for k in range(hex_corners.size()):
+			var a_c := hex_corners[k]
+			var b_c := hex_corners[(k + 1) % hex_corners.size()]
+			for s in range(edge_steps):
+				var u := float(s) / float(edge_steps)
+				var cp := a_c.lerp(b_c, u)
+				var arr := _eval_pt(cp.x, cp.y, ship_pos, world_half, map_scale, origin, sources)
+				var d: float = float(arr[1])
+				bezel_pts.append(arr[0] as Vector2)
+				bezel_cols.append(col_flat.lerp(col_mid, clampf(d * 1.9, 0.0, 1.0)).lerp(col_deep, clampf((d - 0.45) * 1.9, 0.0, 1.0)))
+		bezel_pts.append(bezel_pts[0])
+		bezel_cols.append(bezel_cols[0])
+		draw_polyline_colors(bezel_pts, bezel_cols, 1.35, true)
+
+		# Clean ship position dot riding right on the warped sheet
+		var ship_pt: Vector2 = _eval_pt(0.0, 0.0, ship_pos, world_half, map_scale, origin, sources)[0]
+		draw_circle(ship_pt, 2.4, col_flat.lerp(txt_col, 0.55))
+
 func show_banner(text: String, duration: float = 2.4) -> void:
 	if not _banner_label:
 		return
@@ -516,6 +662,8 @@ func _process(delta: float) -> void:
 	if _world and _world.has_method("get_palette_primary_color"):
 		txt_col = _world.get_palette_text_color()
 		_stats_label.add_theme_color_override("font_color", Color(txt_col.r, txt_col.g, txt_col.b, 0.92))
+		if _course_hud_label:
+			_course_hud_label.add_theme_color_override("font_color", Color(txt_col.r, txt_col.g, txt_col.b, 0.72))
 		if _music_lcd_lbl:
 			_music_lcd_lbl.add_theme_color_override("font_color", Color(txt_col.r, txt_col.g, txt_col.b, 0.92))
 		if _music_name_lbl:
@@ -534,7 +682,6 @@ func _process(delta: float) -> void:
 	if not _ship:
 		return
 	var spd: float = _ship.get_speed() if _ship.has_method("get_speed") else 0.0
-	var pal_name: String = _world.get_palette_name() if (_world and _world.has_method("get_palette_name")) else ""
 	var gate_str := ""
 	if _world and _world.has_method("get_gate_progress"):
 		var gp: Vector2i = _world.get_gate_progress()
@@ -556,14 +703,25 @@ func _process(delta: float) -> void:
 	if _ship.has_method("is_boosting") and _ship.is_boosting():
 		status_str += "  |  BOOST!"
 	elif _ship.has_method("is_orbital_locked") and _ship.is_orbital_locked():
-		status_str += "  |  ORBITAL LOCK: VEGA"
+		var lock_name: String = _ship.get_orbital_lock_name() if _ship.has_method("get_orbital_lock_name") else "STAR"
+		status_str += "  |  ORBITAL LOCK: %s" % lock_name
 	var time_str := ""
 	if _world and _world.has_method("get_run_time"):
 		var rt: float = _world.get_run_time()
 		var bt: float = _world.get_best_time()
 		var bt_text := "%.2fs" % bt if bt > 0.0 else "--.--"
 		time_str = "  |  TIME %05.2fs  |  BEST %s" % [rt, bt_text]
-	_stats_label.text = "SPD %04.1f  |  %s%s%s%s" % [spd, pal_name.to_upper(), gate_str, status_str, time_str]
+	# Flight status group: Speed + Warp (+ Boost / Orbital Lock)
+	_stats_label.text = "SPD %04.1f%s" % [spd, status_str]
+	# Course HUD group: Gate progress + Timer + Best time (swappable per course)
+	if _course_hud_label:
+		var course_parts: Array[String] = []
+		if not gate_str.is_empty():
+			course_parts.append(gate_str.trim_prefix("  |  "))
+		if not time_str.is_empty():
+			course_parts.append(time_str.trim_prefix("  |  "))
+		_course_hud_label.text = "  |  ".join(course_parts)
+		_course_hud_label.visible = not course_parts.is_empty()
 
 	var paused: bool = _world != null and _world.has_method("is_paused") and _world.is_paused()
 	if not paused:
@@ -574,6 +732,11 @@ func _process(delta: float) -> void:
 		_music_seek_scrubbed = false
 	if _music_player_panel:
 		_music_player_panel.visible = paused
+	if _gravity_minimap:
+		var map_open: bool = _world != null and _world.has_method("is_star_map_open") and _world.is_star_map_open()
+		_gravity_minimap.visible = (not paused) and (not map_open)
+		if _gravity_minimap.visible:
+			_gravity_minimap.call("update_state", _world, _ship)
 	if _pause_menu:
 		_pause_menu.visible = paused
 		if paused:
@@ -589,13 +752,6 @@ func _process(delta: float) -> void:
 				_music_name_lbl.text = _world.get_current_track_name()
 			if _music_play_btn and _world and _world.has_method("is_music_enabled"):
 				_music_play_btn.text = "||" if _world.is_music_enabled() else ">"
-			if _music_like_btn and _world and _world.has_method("is_current_track_liked"):
-				var liked: bool = _world.is_current_track_liked()
-				_music_like_btn.add_theme_color_override(
-					"font_color",
-					Color(1.0, 0.78, 0.25, 1.0) if liked else Color(0.7, 0.85, 0.85, 0.35)
-				)
-				_music_like_btn.text = "*"
 			if not _was_paused:
 				_set_pause_view(0)
 			if _rebind_action != StringName(""):

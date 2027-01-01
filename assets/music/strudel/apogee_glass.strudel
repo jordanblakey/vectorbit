@@ -9,7 +9,7 @@ const pad = note("<[e3,b3,f#4,a#4] [c#3,g#3,d#4,b4] [b2,f#3,c#4,d#4] [a2,e3,b3,g
     .decay(0.45)
     .sustain(0.82)
     .release(1.7)
-    .room(0.91).size(0.94)
+    .room(0.65)
     .gain(0.21)
 
 const ripple = note("<[b4 f#5 a#5 e6] [g#4 d#5 f#5 c#6] [f#4 c#5 e5 b5] [e4 b4 d#5 a5]>")
@@ -20,7 +20,7 @@ const ripple = note("<[b4 f#5 a#5 e6] [g#4 d#5 f#5 c#6] [f#4 c#5 e5 b5] [e4 b4 d
     .sustain(0.03)
     .release(0.32)
     .delay(0.55).delaytime(0.25).delayfeedback(0.54)
-    .room(0.86).size(0.9)
+    .room(0.55)
     .pan(sine.range(0.22, 0.78).slow(5))
     .gain(0.16)
 
@@ -32,7 +32,7 @@ const motif = note("<[b5 ~ a#5 ~ g#5 ~ f#5 ~] [g#5 ~ ~ b5 ~ c#6 ~ ~] [f#5 ~ a#5 
     .sustain(0.08)
     .release(0.55)
     .delay(0.58).delaytime(0.375).delayfeedback(0.56)
-    .room(0.88)
+    .room(0.6)
     .pan(sine.range(0.3, 0.7).slow(7))
     .gain(0.18)
 

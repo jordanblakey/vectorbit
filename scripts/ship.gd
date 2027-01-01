@@ -51,6 +51,7 @@ var _jump_holding: bool = false
 var _jump_hold_time: float = 0.0
 var _jump_dir: Vector3 = Vector3.FORWARD
 var _orbital_lock_active: bool = false
+var _orbital_lock_name: String = ""
 var _orbit_cam_blend: float = 0.0
 var _orbit_look_idle: float = 0.0
 var _cam_aim_blend: float = 0.0
@@ -80,6 +81,7 @@ var _rcs_n_hold: float = 1.0
 var _rcs_prev: float = 0.0
 var _rcs_hp: float = 0.0
 var _rcs_gain: float = 0.0
+var _rcs_pan: float = 0.0
 var _drone_p1: float = 0.0
 var _drone_p2: float = 0.0
 var _drone_p3: float = 0.0
@@ -172,6 +174,13 @@ func _physics_process(delta: float) -> void:
 		pitch_delta -= _pending_mouse_delta.y * mouse_sensitivity
 		_pending_mouse_delta = Vector2.ZERO
 
+	var in_warp := _jump_timer > 0.0 or _jump_holding
+	if in_warp:
+		yaw_delta = 0.0
+		pitch_delta = 0.0
+		roll_delta = 0.0
+		_roll_velocity = 0.0
+		_pending_mouse_delta = Vector2.ZERO
 	if yaw_delta != 0.0 or pitch_delta != 0.0:
 		_orbit_look_idle = 0.0
 	else:
@@ -271,6 +280,7 @@ func _physics_process(delta: float) -> void:
 	# Apply Newtonian gravity AFTER the thruster speed cap so orbital energy is conserved
 	# (otherwise the speed cap artificially bleeds energy and drags orbits into the star!).
 	_orbital_lock_active = false
+	_orbital_lock_name = ""
 	var manual_override := _local_input.length() > 0.08 or boosting_active or braking or (_jump_timer > 0.0 or _jump_holding)
 	if _world and _world.has_method("get_gravity_sources") and not (_jump_timer > 0.0 or _jump_holding):
 		var grav_sources: Array[Dictionary] = _world.get_gravity_sources()
@@ -291,8 +301,9 @@ func _physics_process(delta: float) -> void:
 				# and RCS aligns you strictly onto the dashed orbital ring plane & velocity.
 				var orbit_r: float = float(gs.get("orbit_r", 260.0))
 				var orbit_normal: Vector3 = gs.get("orbit_normal", Vector3.UP)
-				if not manual_override and dist >= 210.0 and dist <= 320.0 and velocity.length() < 80.0:
+				if not manual_override and absf(dist - orbit_r) <= 60.0 and velocity.length() < 80.0:
 					_orbital_lock_active = true
+					_orbital_lock_name = String(gs.get("name", "STAR"))
 					var rel_pos := global_position - star_pos
 					# Project position onto the dashed blue ring's exact plane
 					var plane_err := rel_pos.dot(orbit_normal)
@@ -306,12 +317,23 @@ func _physics_process(delta: float) -> void:
 					var radial_err := orbit_r - in_plane.length()
 					var target_vel := tang_dir * target_spd + radial_out * clampf(radial_err * 0.65, -14.0, 14.0) - orbit_normal * clampf(plane_err * 0.75, -14.0, 14.0)
 					var dv := target_vel - velocity
-					velocity += dv * clampf(2.2 * delta, 0.0, 1.0)
+					# Constrain orbital-lock autopilot strictly to the ship's real thruster acceleration
+					# so it never executes superhuman tractor-beam snaps.
+					var max_dv := move_accel * delta
+					var req_dv := dv * clampf(2.2 * delta, 0.0, 1.0)
+					if req_dv.length() > max_dv:
+						req_dv = req_dv.normalized() * max_dv
+					velocity += req_dv
 
-					# Show gentle opposing RCS correction jets + hiss audio during orbital burns
-					var local_dv := transform.basis.inverse() * dv
-					_strafe_val = lerpf(_strafe_val, clampf(local_dv.x / 10.0, -0.55, 0.55), rcs_rate)
-					_vertical_val = lerpf(_vertical_val, clampf(local_dv.y / 10.0, -0.55, 0.55), rcs_rate)
+					# Show proportional opposing RCS correction jets + hiss audio matching the actual burn
+					var accel_used := req_dv / maxf(delta, 0.0001)
+					var local_accel := transform.basis.inverse() * accel_used
+					_strafe_val = lerpf(_strafe_val, clampf(local_accel.x / move_accel, -0.85, 0.85), rcs_rate)
+					_vertical_val = lerpf(_vertical_val, clampf(local_accel.y / move_accel, -0.85, 0.85), rcs_rate)
+					if local_accel.z < -0.5:
+						_forward_mag = lerpf(_forward_mag, clampf(-local_accel.z / move_accel, 0.0, 0.85), rcs_rate)
+					elif local_accel.z > 0.5:
+						_reverse_mag = lerpf(_reverse_mag, clampf(local_accel.z / move_accel, 0.0, 0.85), rcs_rate)
 
 					# Let the player freely look around in orbit; only gently re-align to the horizon
 					# after ~10s of no look input, ramping smoothly back in instead of jerking the stick.
@@ -329,6 +351,8 @@ func _physics_process(delta: float) -> void:
 	var warping_active := _jump_timer > 0.0 or _jump_holding
 
 	if not warping_active:
+		if Input.is_action_just_pressed("jump") and _jump_cooldown_timer > 0.0 and _sfx:
+			_sfx.play("warp_denied", -11.0)
 		if jump_pressed and _jump_cooldown_timer <= 0.0:
 			if not _jump_arming and _jump_sfx_player and _jump_sfx_player.stream and not (_sfx and _sfx.muted):
 				_jump_sfx_fading = false
@@ -492,6 +516,8 @@ func _pump_live_audio() -> void:
 
 	var target_thr := 0.0 if (muted or main_active < 0.02) else (0.045 * normal_mag + 0.075 * boost_mag)
 	var target_rcs := 0.0 if (muted or rcs_mag < 0.015) else (0.016 * rcs_mag)
+	# Pan RCS hiss toward the active firing nozzle (strafing right fires the left wing nozzle)
+	var target_rcs_pan := clampf(-_strafe_val * 0.68, -0.68, 0.68)
 	var target_drone := 0.0 if (muted or warp_mag < 0.05) else (0.09 * warp_mag)
 
 	var inv_sr := 1.0 / _live_sr
@@ -506,9 +532,11 @@ func _pump_live_audio() -> void:
 	for i in avail:
 		_thr_gain += (target_thr - _thr_gain) * smooth_k
 		_rcs_gain += (target_rcs - _rcs_gain) * smooth_k
+		_rcs_pan += (target_rcs_pan - _rcs_pan) * smooth_k
 		_drone_gain += (target_drone - _drone_gain) * smooth_k
 
-		var out := 0.0
+		var center_out := 0.0
+		var rcs_out := 0.0
 		# 1. Main thruster + boost: infinite atonal two-stage low-passed 17-bit LFSR rumble
 		if _thr_gain > 0.0001:
 			_thr_n_phase += thr_clk_step
@@ -519,9 +547,9 @@ func _pump_live_audio() -> void:
 				_thr_n_hold = 1.0 if (_lfsr_thr & 1) == 1 else -1.0
 			_thr_lp1 += (_thr_n_hold - _thr_lp1) * thr_lp_k
 			_thr_lp2 += (_thr_lp1 - _thr_lp2) * thr_lp_k
-			out += _thr_lp2 * 2.1 * _thr_gain
+			center_out += _thr_lp2 * 2.1 * _thr_gain
 
-		# 2. Cold-gas RCS: infinite airy high-passed 17-bit LFSR pressurized gas hiss
+		# 2. Cold-gas RCS: infinite airy high-passed 17-bit LFSR pressurized gas hiss (stereo panned)
 		if _rcs_gain > 0.0001:
 			_rcs_n_phase += rcs_clk_step
 			if _rcs_n_phase >= 1.0:
@@ -531,7 +559,7 @@ func _pump_live_audio() -> void:
 				_rcs_n_hold = 1.0 if (_lfsr_rcs & 1) == 1 else -1.0
 			_rcs_hp = 0.72 * (_rcs_hp + _rcs_n_hold - _rcs_prev)
 			_rcs_prev = _rcs_n_hold
-			out += clampf(_rcs_hp, -1.0, 1.0) * _rcs_gain
+			rcs_out = clampf(_rcs_hp, -1.0, 1.0) * _rcs_gain
 
 		# 3. Hyperspace transit drone: continuous detuned dual sine bass + subtle tunnel wind
 		if _drone_gain > 0.0001:
@@ -542,10 +570,13 @@ func _pump_live_audio() -> void:
 			_drone_p3 += drone_d3
 			if _drone_p3 >= 1.0: _drone_p3 -= 1.0
 			var d_osc := sin(_drone_p1 * TAU) * 0.42 + sin(_drone_p2 * TAU) * 0.38 + sin(_drone_p3 * TAU) * 0.20
-			out += d_osc * _drone_gain
+			center_out += d_osc * _drone_gain
 
-		var s := clampf(out, -0.95, 0.95)
-		_live_audio_buf[i] = Vector2(s, s)
+		# Equal-power stereo pan for the RCS cold-gas nozzle hiss
+		var pan_angle := (_rcs_pan * 0.5 + 0.5) * (PI * 0.5)
+		var out_l := clampf(center_out + rcs_out * cos(pan_angle) * 1.414, -0.95, 0.95)
+		var out_r := clampf(center_out + rcs_out * sin(pan_angle) * 1.414, -0.95, 0.95)
+		_live_audio_buf[i] = Vector2(out_l, out_r)
 	_live_audio_pb.push_buffer(_live_audio_buf)
 
 func get_speed() -> float:
@@ -565,6 +596,9 @@ func is_warping() -> bool:
 
 func is_orbital_locked() -> bool:
 	return _orbital_lock_active
+
+func get_orbital_lock_name() -> String:
+	return _orbital_lock_name
 
 func get_jump_arm_progress() -> float:
 	if not _jump_arming:

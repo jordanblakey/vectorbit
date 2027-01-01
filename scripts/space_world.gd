@@ -54,6 +54,12 @@ var _stress_icosahedrons: Array[Dictionary] = []
 var _gpu_ico_mmi: MultiMeshInstance3D
 var _gpu_single_mesh_inst: MeshInstance3D
 var _vega_well_mesh_inst: MeshInstance3D
+var _vega_ico_mmi: MultiMeshInstance3D
+var _vega_beam_mat: ShaderMaterial
+var _regulus_ico_mmi: MultiMeshInstance3D
+var _regulus_beam_mat: ShaderMaterial
+var _regulus_ico_verts: PackedVector3Array = PackedVector3Array()
+var _regulus_ico_edges: Array[Vector2i] = []
 var _gpu_line_mat: ShaderMaterial
 var _gpu_beam_mat: ShaderMaterial
 var _gates: Array[Dictionary] = []
@@ -63,6 +69,7 @@ var _timer_running: bool = false
 var _run_start_usec: int = 0
 var _pause_start_usec: int = 0
 var _is_paused: bool = false
+var _pause_title_visible: bool = true
 var _star_map_open: bool = false
 var _run_time: float = 0.0
 var _best_time: float = -1.0
@@ -82,15 +89,13 @@ var _bgm_muted: bool = false
 var _bgm_repeat: bool = false
 var _sfx_muted: bool = false
 var _bgm_track_idx: int = 0
-var _bgm_likes: Dictionary = {}
-const MUSIC_LIKES_PATH := "user://music_likes.cfg"
 var _sfx: VectorSFX
 const BGM_TRACKS := [
 	{"name": "CRT DRIFT", "path": "res://assets/music/crt_drift.ogg"},
 	{"name": "ZERO-G", "path": "res://assets/music/zero_g.ogg"},
 	{"name": "PHOSPHOR BLOOM", "path": "res://assets/music/phosphor_bloom.ogg"},
 	{"name": "LISSAJOUS DREAMS", "path": "res://assets/music/lissajous_dreams.ogg"},
-	{"name": "SCANLINE LULLABY", "path": "res://assets/music/scanline_lullaby.ogg"},
+	{"name": "BEAM LULLABY", "path": "res://assets/music/beam_lullaby.ogg"},
 	{"name": "CATHODE HORIZON", "path": "res://assets/music/cathode_horizon.ogg"},
 	{"name": "VECTOR SOLSTICE", "path": "res://assets/music/vector_solstice.ogg"},
 	{"name": "APOGEE GLASS", "path": "res://assets/music/apogee_glass.ogg"},
@@ -200,6 +205,21 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _sfx: _sfx.play("ui_back", -10.0)
 				get_viewport().set_input_as_handled()
 				return
+			elif mpk == KEY_T:
+				var wp := StarMap.get_active_waypoint()
+				if wp.is_empty():
+					StarMap.confirm_selection()
+					wp = StarMap.get_active_waypoint()
+				if not wp.is_empty() and _ship:
+					var dest: Vector3 = wp["world_pos"]
+					_ship.global_position = dest + Vector3(0.0, 120.0, 1100.0)
+					_ship.velocity = Vector3.ZERO
+					_ship.look_at(dest, Vector3.UP)
+					if _sfx:
+						_sfx.play("hyperspace_exit", -4.0)
+					_toggle_star_map()
+				get_viewport().set_input_as_handled()
+				return
 		elif event.is_action_pressed("ui_left"):
 			StarMap.cycle_selection(-1)
 			if _sfx: _sfx.play("ui_move", -11.0)
@@ -253,8 +273,14 @@ func _toggle_star_map() -> void:
 	if _sfx:
 		_sfx.play("ui_click" if _star_map_open else "ui_back", -10.0)
 
+func set_pause_title_visible(vis: bool) -> void:
+	_pause_title_visible = vis
+
 func is_paused() -> bool:
 	return _is_paused
+
+func is_star_map_open() -> bool:
+	return _star_map_open
 
 func resume_game() -> void:
 	_set_paused(false)
@@ -332,8 +358,9 @@ func _setup_bgm() -> void:
 	_bgm_fade_player.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_bgm_fade_player)
 
-	_bgm_track_idx = 0
-	_load_music_likes()
+	if not BGM_TRACKS.is_empty():
+		randomize()
+		_bgm_track_idx = randi() % BGM_TRACKS.size()
 	_play_track(_bgm_track_idx, false, false)
 
 func _play_track(idx: int, announce: bool = true, crossfade: bool = true) -> void:
@@ -428,40 +455,6 @@ func seek_current_track(delta_sec: float) -> void:
 	var target := clampf(_bgm_player.get_playback_position() + delta_sec, 0.0, maxf(0.0, len_s - 0.1))
 	_bgm_player.seek(target)
 
-func _load_music_likes() -> void:
-	var cfg := ConfigFile.new()
-	if cfg.load(MUSIC_LIKES_PATH) != OK or not cfg.has_section("likes"):
-		return
-	for k in cfg.get_section_keys("likes"):
-		if bool(cfg.get_value("likes", k, false)):
-			_bgm_likes[k] = true
-
-func _save_music_likes() -> void:
-	var cfg := ConfigFile.new()
-	for k in _bgm_likes.keys():
-		if bool(_bgm_likes[k]):
-			cfg.set_value("likes", str(k), true)
-	cfg.save(MUSIC_LIKES_PATH)
-
-func is_current_track_liked() -> bool:
-	if BGM_TRACKS.is_empty():
-		return false
-	var name_key := String(BGM_TRACKS[posmod(_bgm_track_idx, BGM_TRACKS.size())]["name"])
-	return bool(_bgm_likes.get(name_key, false))
-
-func toggle_current_track_like() -> bool:
-	if BGM_TRACKS.is_empty():
-		return false
-	var name_key := String(BGM_TRACKS[posmod(_bgm_track_idx, BGM_TRACKS.size())]["name"])
-	var next_liked := not bool(_bgm_likes.get(name_key, false))
-	if next_liked:
-		_bgm_likes[name_key] = true
-	else:
-		_bgm_likes.erase(name_key)
-	_save_music_likes()
-	print("[Vectorbit] Track '%s' %s (likes: %d)" % [name_key, "LIKED" if next_liked else "unliked", _bgm_likes.size()])
-	return next_liked
-
 func _toggle_mute() -> void:
 	var any_on := (not _bgm_muted) or (not _sfx_muted)
 	set_music_enabled(not any_on)
@@ -546,7 +539,10 @@ func get_gravity_sources() -> Array[Dictionary]:
 		var orbit_normal := Basis.from_euler(VEGA_ORBIT_EULER).y.normalized()
 		# Exact circular orbit at top impulse speed (45 m/s) lies RIGHT on the dashed r = 260m ring:
 		#   mu = v^2 * r = 45^2 * 260 = 526,500
-		sources.append({"pos": vega_pos, "mu": 526500.0, "min_r": 140.0, "max_r": 2500.0, "orbit_r": 260.0, "orbit_normal": orbit_normal})
+		sources.append({"name": "VEGA", "pos": vega_pos, "mu": 526500.0, "min_r": 140.0, "max_r": 2500.0, "orbit_r": 260.0, "orbit_normal": orbit_normal})
+	var reg_pos := StarMap.get_node_world_pos("REGULUS", FAR_CLUSTER_OFFSET)
+	if reg_pos != Vector3.ZERO:
+		sources.append({"name": "REGULUS", "pos": reg_pos, "mu": 729000.0, "min_r": 185.0, "max_r": 3200.0, "orbit_r": 360.0, "orbit_normal": Vector3.UP})
 	return sources
 
 func get_palette_name() -> String:
@@ -725,7 +721,7 @@ func _configure_shaders() -> void:
 		cm.set_shader_parameter("aberration", 0.002)
 		cm.set_shader_parameter("grain_strength", 0.08)
 		cm.set_shader_parameter("bloom_lift", 0.51)
-		cm.set_shader_parameter("vignette_strength", 0.85)
+		cm.set_shader_parameter("vignette_strength", 0.45)
 
 func _apply_palette() -> void:
 	if _bg_rect and _active_palette:
@@ -768,23 +764,41 @@ func _process(delta: float) -> void:
 	if cam:
 		fov = cam.fov
 
-	# Sync GPU viewport camera (active for VEGA's GPU ghost gravity well OR benchmark sliders)
+	# Sync GPU viewport camera (active for VEGA's ghost well, REGULUS's GPU icosphere, OR benchmark sliders)
 	if _gpu_vp and not _star_map_open:
 		var vega_pos := StarMap.get_node_world_pos("VEGA", FAR_CLUSTER_OFFSET)
-		var near_vega := vega_pos != Vector3.ZERO and _ship.global_position.distance_to(vega_pos) < 18000.0
-		var gpu_active := gpu_instanced_icos > 0 or gpu_mesh_tris > 0 or near_vega
+		var near_vega := vega_pos != Vector3.ZERO and _ship.global_position.distance_to(vega_pos) < 60000.0
+		var reg_pos := StarMap.get_node_world_pos("REGULUS", FAR_CLUSTER_OFFSET)
+		var near_regulus := reg_pos != Vector3.ZERO and _ship.global_position.distance_to(reg_pos) < 60000.0
+		var gpu_active := gpu_instanced_icos > 0 or gpu_mesh_tris > 0 or near_vega or near_regulus
 		_gpu_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if gpu_active else SubViewport.UPDATE_DISABLED
 		if _gpu_display:
 			_gpu_display.visible = gpu_active
 		if _vega_well_mesh_inst:
-			_vega_well_mesh_inst.visible = near_vega
-			if near_vega:
-				_vega_well_mesh_inst.rotation.y = _time * 0.025
+			_vega_well_mesh_inst.visible = false
+		if _vega_ico_mmi:
+			_vega_ico_mmi.visible = near_vega
+			if near_vega and _vega_ico_mmi.multimesh and _vega_ico_mmi.multimesh.instance_count > 0:
+				var vega_xf := Transform3D(Basis.from_euler(Vector3(0.18, _time * 0.06, 0.0)).scaled(Vector3.ONE * 120.0), vega_pos)
+				_vega_ico_mmi.multimesh.set_instance_transform(0, vega_xf)
+				var v_col := _active_palette.accent
+				_vega_ico_mmi.multimesh.set_instance_custom_data(0, Color(v_col.r, v_col.g, v_col.b, 1.0))
+		if _regulus_ico_mmi:
+			_regulus_ico_mmi.visible = near_regulus
+			if near_regulus and _regulus_ico_mmi.multimesh and _regulus_ico_mmi.multimesh.instance_count > 0:
+				var reg_xf := Transform3D(Basis.from_euler(Vector3(0.24, _time * 0.045, 0.12)).scaled(Vector3.ONE * 155.0), reg_pos)
+				_regulus_ico_mmi.multimesh.set_instance_transform(0, reg_xf)
+				var reg_col := _active_palette.text.lerp(_active_palette.secondary, 0.35)
+				_regulus_ico_mmi.multimesh.set_instance_custom_data(0, Color(reg_col.r, reg_col.g, reg_col.b, 1.0))
 		if _gpu_cam and gpu_active:
 			_gpu_cam.global_transform = cam_xform
 			_gpu_cam.fov = fov
-		if _gpu_beam_mat and gpu_instanced_icos > 0:
+		if _gpu_beam_mat and (gpu_instanced_icos > 0 or near_regulus):
 			_gpu_beam_mat.set_shader_parameter("time_sec", _time)
+		if _regulus_beam_mat and near_regulus:
+			_regulus_beam_mat.set_shader_parameter("time_sec", _time)
+		if _vega_beam_mat and near_vega:
+			_vega_beam_mat.set_shader_parameter("time_sec", _time)
 			_gpu_beam_mat.set_shader_parameter("res_scale", scale_factor)
 			_gpu_beam_mat.set_shader_parameter("base_line_width", _renderer.base_line_width)
 			_gpu_beam_mat.set_shader_parameter("occluded_brightness", _renderer.occluded_brightness)
@@ -823,23 +837,25 @@ func _process(delta: float) -> void:
 	_draw_gates()
 	_draw_landmarks()
 	_draw_visit_star()
+	_draw_regulus_star()
 	_ship.draw_vectorscope(_renderer, _active_palette, _time)
 	_draw_waypoint_indicator(vp_size, cam_xform, fov, scale_factor)
 	if _is_paused:
-		var p_col := _active_palette.text
-		p_col.a = 0.95
-		VectorscopeFont.draw_text_centered(
-			_renderer,
-			"PAUSED",
-			Vector2(vp_size.x * 0.5, vp_size.y * 0.44),
-			56.0 * scale_factor,
-			0.64,
-			0.30,
-			p_col,
-			1.15,
-			1.0,
-			0.0
-		)
+		if _pause_title_visible:
+			var p_col := _active_palette.text
+			p_col.a = 0.95
+			VectorscopeFont.draw_text_centered(
+				_renderer,
+				"PAUSED",
+				Vector2(vp_size.x * 0.5, vp_size.y * 0.44),
+				56.0 * scale_factor,
+				0.64,
+				0.30,
+				p_col,
+				1.15,
+				1.0,
+				0.0
+			)
 	else:
 		_draw_vector_banner(vp_size, scale_factor)
 
@@ -1066,6 +1082,51 @@ func _setup_gpu_benchmark() -> void:
 	_vega_well_mesh_inst.position = StarMap.get_node_world_pos("VEGA", FAR_CLUSTER_OFFSET)
 	_vega_well_mesh_inst.mesh = _build_vega_ghost_well_mesh()
 	_gpu_vp.add_child(_vega_well_mesh_inst)
+
+	_build_regulus_icosphere(2)
+	var reg_pos := StarMap.get_node_world_pos("REGULUS", FAR_CLUSTER_OFFSET)
+	if reg_pos != Vector3.ZERO:
+		if _gpu_cam:
+			_gpu_cam.far = 120000.0
+		var reg_mm := MultiMesh.new()
+		reg_mm.transform_format = MultiMesh.TRANSFORM_3D
+		reg_mm.use_custom_data = true
+		reg_mm.mesh = _build_regulus_ico_gpu_mesh(1.0, 7)
+		reg_mm.instance_count = 1
+		reg_mm.set_instance_transform(0, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 155.0), reg_pos))
+		var init_reg_col := _active_palette.text.lerp(_active_palette.secondary, 0.35)
+		reg_mm.set_instance_custom_data(0, Color(init_reg_col.r, init_reg_col.g, init_reg_col.b, 1.0))
+		_regulus_beam_mat = _gpu_beam_mat.duplicate() as ShaderMaterial
+		_regulus_beam_mat.set_shader_parameter("min_px_atten", 0.35)
+		_regulus_beam_mat.set_shader_parameter("dist_atten_scale", 0.72)
+		_regulus_beam_mat.set_shader_parameter("flicker_amount", 0.0)
+		_regulus_beam_mat.set_shader_parameter("cap_scale", 0.08)
+		_regulus_beam_mat.set_shader_parameter("occluded_brightness", 0.36)
+		_regulus_ico_mmi = MultiMeshInstance3D.new()
+		_regulus_ico_mmi.name = "RegulusIcosphere"
+		_regulus_ico_mmi.material_override = _regulus_beam_mat
+		_regulus_ico_mmi.custom_aabb = huge_aabb
+		_regulus_ico_mmi.multimesh = reg_mm
+		_gpu_vp.add_child(_regulus_ico_mmi)
+
+		# VEGA — matching GPU phosphor-beam star in pure warm amber (1 draw call, locked 60 FPS!)
+		var vega_pos := StarMap.get_node_world_pos("VEGA", FAR_CLUSTER_OFFSET)
+		if vega_pos != Vector3.ZERO:
+			var vega_mm := MultiMesh.new()
+			vega_mm.transform_format = MultiMesh.TRANSFORM_3D
+			vega_mm.use_custom_data = true
+			vega_mm.mesh = reg_mm.mesh
+			vega_mm.instance_count = 1
+			vega_mm.set_instance_transform(0, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * 120.0), vega_pos))
+			var init_v_col := _active_palette.accent
+			vega_mm.set_instance_custom_data(0, Color(init_v_col.r, init_v_col.g, init_v_col.b, 1.0))
+			_vega_beam_mat = _regulus_beam_mat.duplicate() as ShaderMaterial
+			_vega_ico_mmi = MultiMeshInstance3D.new()
+			_vega_ico_mmi.name = "VegaIcosphere"
+			_vega_ico_mmi.material_override = _vega_beam_mat
+			_vega_ico_mmi.custom_aabb = huge_aabb
+			_vega_ico_mmi.multimesh = vega_mm
+			_gpu_vp.add_child(_vega_ico_mmi)
 
 func _build_vega_ghost_well_mesh() -> ArrayMesh:
 	var rings := 48
@@ -1537,14 +1598,14 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 		fov = cam.fov
 	var focal_px := (vp_size.y * 0.5) / maxf(tan(deg_to_rad(fov * 0.5)), 0.001)
 	var trail_count := _cam_basis_history.size()
-	# Naturally fade in astrophotography star trails during a deliberate sustained roll (~0.95s+),
+	# Naturally fade in astrophotography star trails during a deliberate sustained roll (~0.45s+),
 	# and retract them quickly when coming out of a spin so recovery feels grounded.
 	if not _is_paused and streak <= 0.005:
 		var dt := clampf(get_process_delta_time(), 0.0, 0.1)
 		var r_vel := absf(float(_ship.get("_roll_velocity"))) if _ship else 0.0
 		if r_vel > 0.85:
 			_roll_hold_time += dt
-			if _roll_hold_time > 0.95:
+			if _roll_hold_time > 0.45:
 				_roll_trail_blend = minf(1.0, _roll_trail_blend + dt / 1.5)
 		else:
 			_roll_hold_time = 0.0
@@ -1658,24 +1719,28 @@ func _draw_visit_star() -> void:
 	if star_pos == Vector3.ZERO or not _ship:
 		return
 	var dist := _ship.global_position.distance_to(star_pos)
-	var star_r := 120.0 # Solid, massive scale (no balloon pulsing)
-	var core_col := _active_palette.text.lerp(_active_palette.accent, 0.35)
-	var rim_col := _active_palette.accent.lerp(_active_palette.secondary, 0.25)
+	var star_r := 120.0 # Solid, massive scale (GPU icosphere rendered via _vega_ico_mmi!)
 
-	# 1. Core vectorscope star sphere with perspective-exact glowing rim
-	var star_xf := Transform3D(Basis.from_euler(Vector3(0.18, _time * 0.06, 0.0)), star_pos)
-	var segs := _curve_lod_segments(star_pos, star_r, 64)
-	VectorscopeGeometry.draw_sphere_rings(_renderer, star_r, 8, 5, core_col, rim_col, 1.25, 0.0, star_xf, segs)
+	# 1. Perspective-exact amber tangent silhouette rim (matches REGULUS & Sector 1 globe!)
+	var cam_pos_v: Vector3 = _ship.get_camera_transform().origin
+	var to_cam_v: Vector3 = cam_pos_v - star_pos
+	var d_v := to_cam_v.length()
+	if d_v > star_r * 1.02 and d_v < 25000.0:
+		var dir_c := to_cam_v / d_v
+		var ratio := star_r / d_v
+		var rim_center := star_pos + dir_c * (star_r * ratio)
+		var rim_r := star_r * sqrt(maxf(1.0 - ratio * ratio, 0.0))
+		var rim_basis := Basis.looking_at(-dir_c, Vector3.UP if absf(dir_c.y) < 0.92 else Vector3.RIGHT)
+		var rim_xf := Transform3D(rim_basis * Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), rim_center)
+		var rim_col := _active_palette.accent
+		rim_col.a = 0.92
+		VectorscopeGeometry.draw_orbit_ellipse(_renderer, rim_r, rim_r, rim_col, 1.15, 0.0, 0.5, 0.0, 1.0, rim_xf, _curve_lod_segments(star_pos, rim_r, 96))
 
-	# 2. Two vast orbital / Dyson corona rings (high segment count so curves stay silky up close!)
+	# 2. Functional dashed orbital-lock ring (matching VEGA's orbit_r = 260m gravity well)
 	if dist < 40000.0:
-		var r1_xf := Transform3D(Basis.from_euler(Vector3(0.45, _time * 0.11, 0.22)), star_pos)
 		var r2_xf := Transform3D(Basis.from_euler(VEGA_ORBIT_EULER), star_pos)
-		var c1 := _active_palette.quaternary
-		c1.a = 0.72
 		var c2 := _active_palette.secondary
 		c2.a = 0.68
-		VectorscopeGeometry.draw_orbit_ellipse(_renderer, 195.0, 195.0, c1, 0.95, 0.0, 0.55, 0.0, 1.0, r1_xf, 128)
 		VectorscopeGeometry.draw_orbit_ellipse(_renderer, 260.0, 260.0, c2, 0.9, 0.24, 0.5, _time * 0.12, 1.0, r2_xf, 160)
 
 	# 3. 16 flickering solar corona flare spikes when within approach range
@@ -1694,6 +1759,180 @@ func _draw_visit_star() -> void:
 				flare_col, fade_col, 1.05, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0
 			)
 
+func _build_regulus_icosphere(subdivisions: int = 2) -> void:
+	var t := (1.0 + sqrt(5.0)) * 0.5
+	var verts: Array[Vector3] = [
+		Vector3(-1, t, 0).normalized(), Vector3(1, t, 0).normalized(),
+		Vector3(-1, -t, 0).normalized(), Vector3(1, -t, 0).normalized(),
+		Vector3(0, -1, t).normalized(), Vector3(0, 1, t).normalized(),
+		Vector3(0, -1, -t).normalized(), Vector3(0, 1, -t).normalized(),
+		Vector3(t, 0, -1).normalized(), Vector3(t, 0, 1).normalized(),
+		Vector3(-t, 0, -1).normalized(), Vector3(-t, 0, 1).normalized(),
+	]
+	var tris: Array[Vector3i] = [
+		Vector3i(0, 11, 5), Vector3i(0, 5, 1), Vector3i(0, 1, 7), Vector3i(0, 7, 10), Vector3i(0, 10, 11),
+		Vector3i(1, 5, 9), Vector3i(5, 11, 4), Vector3i(11, 10, 2), Vector3i(10, 7, 6), Vector3i(7, 1, 8),
+		Vector3i(3, 9, 4), Vector3i(3, 4, 2), Vector3i(3, 2, 6), Vector3i(3, 6, 8), Vector3i(3, 8, 9),
+		Vector3i(4, 9, 5), Vector3i(2, 4, 11), Vector3i(6, 2, 10), Vector3i(8, 6, 7), Vector3i(9, 8, 1),
+	]
+	var mid_cache: Dictionary = {}
+	for _s in range(subdivisions):
+		var new_tris: Array[Vector3i] = []
+		for tri in tris:
+			var a := _get_ico_mid(verts, mid_cache, tri.x, tri.y)
+			var b := _get_ico_mid(verts, mid_cache, tri.y, tri.z)
+			var c := _get_ico_mid(verts, mid_cache, tri.z, tri.x)
+			new_tris.append(Vector3i(tri.x, a, c))
+			new_tris.append(Vector3i(tri.y, b, a))
+			new_tris.append(Vector3i(tri.z, c, b))
+			new_tris.append(Vector3i(a, b, c))
+		tris = new_tris
+	_regulus_ico_verts = PackedVector3Array(verts)
+	var edge_set: Dictionary = {}
+	_regulus_ico_edges.clear()
+	for tri in tris:
+		for pair in [[tri.x, tri.y], [tri.y, tri.z], [tri.z, tri.x]]:
+			var lo: int = mini(pair[0], pair[1])
+			var hi: int = maxi(pair[0], pair[1])
+			var key := "%d:%d" % [lo, hi]
+			if not edge_set.has(key):
+				edge_set[key] = true
+				_regulus_ico_edges.append(Vector2i(lo, hi))
+
+func _get_ico_mid(verts: Array[Vector3], cache: Dictionary, i0: int, i1: int) -> int:
+	var lo := mini(i0, i1)
+	var hi := maxi(i0, i1)
+	var key := "%d:%d" % [lo, hi]
+	if cache.has(key):
+		return int(cache[key])
+	var mid := ((verts[lo] + verts[hi]) * 0.5).normalized()
+	var idx := verts.size()
+	verts.append(mid)
+	cache[key] = idx
+	return idx
+
+func _build_regulus_ico_gpu_mesh(radius: float, arc_steps: int = 5) -> ArrayMesh:
+	# Pack curved great-circle arcs into vectorscope_beam_3d.gdshader's exact quad format
+	# so REGULUS renders with 100% 1:1 phosphor beam parity in ONE single GPU draw call!
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var tangents := PackedFloat32Array()
+	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
+	var indices := PackedInt32Array()
+	var seg_idx := 0
+
+	for e in _regulus_ico_edges:
+		var a_dir := _regulus_ico_verts[e.x].normalized()
+		var b_dir := _regulus_ico_verts[e.y].normalized()
+		var prev_d := a_dir
+		for s in range(1, arc_steps + 1):
+			var u := float(s) / float(arc_steps)
+			var cur_d := a_dir.lerp(b_dir, u).normalized()
+			var p0 := prev_d * radius
+			var p1 := cur_d * radius
+			var n0 := prev_d
+			var n1 := cur_d
+			var n0_xy := Vector2(n0.x, n0.y)
+			var n1_xy := Vector2(n1.x, n1.y)
+			var n0_z_sign := -1.0 if n0.z < 0.0 else 1.0
+			var n1_z_sign := -1.0 if n1.z < 0.0 else 1.0
+			var base := seg_idx * 4
+
+			verts.append(p0); norms.append(p1); uvs.append(Vector2(-1.0, -1.0)); uv2s.append(n0_xy)
+			verts.append(p0); norms.append(p1); uvs.append(Vector2(-1.0, 1.0));  uv2s.append(n0_xy)
+			verts.append(p1); norms.append(p0); uvs.append(Vector2(1.0, 1.0));   uv2s.append(n1_xy)
+			verts.append(p1); norms.append(p0); uvs.append(Vector2(1.0, -1.0));  uv2s.append(n1_xy)
+			tangents.append(n0.x); tangents.append(n0.y); tangents.append(n0.z); tangents.append(n0_z_sign)
+			tangents.append(n0.x); tangents.append(n0.y); tangents.append(n0.z); tangents.append(n0_z_sign)
+			tangents.append(n1.x); tangents.append(n1.y); tangents.append(n1.z); tangents.append(n1_z_sign)
+			tangents.append(n1.x); tangents.append(n1.y); tangents.append(n1.z); tangents.append(n1_z_sign)
+			indices.append(base); indices.append(base + 1); indices.append(base + 2)
+			indices.append(base); indices.append(base + 2); indices.append(base + 3)
+
+			prev_d = cur_d
+			seg_idx += 1
+
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_TANGENT] = tangents
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_TEX_UV2] = uv2s
+	arr[Mesh.ARRAY_INDEX] = indices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
+func _draw_regulus_star() -> void:
+	if _regulus_ico_edges.is_empty() or not _ship:
+		return
+	var star_pos := StarMap.get_node_world_pos("REGULUS", FAR_CLUSTER_OFFSET)
+	if star_pos == Vector3.ZERO:
+		return
+	var dist := _ship.global_position.distance_to(star_pos)
+	var star_r := 155.0
+
+	# 1. Geodesic icosphere is rendered on the GPU via _regulus_ico_mmi (1 draw call, 0 CPU cost!)
+	# 1b. Perspective-exact tangent silhouette rim (matches Sector 1 globe & VEGA's cel-shaded profile!)
+	var cam_pos_r: Vector3 = _ship.get_camera_transform().origin
+	var to_cam_r: Vector3 = cam_pos_r - star_pos
+	var d_r := to_cam_r.length()
+	if d_r > star_r * 1.02:
+		var dir_c := to_cam_r / d_r
+		var ratio := star_r / d_r
+		var rim_center := star_pos + dir_c * (star_r * ratio)
+		var rim_r := star_r * sqrt(maxf(1.0 - ratio * ratio, 0.0))
+		var rim_basis := Basis.looking_at(-dir_c, Vector3.UP if absf(dir_c.y) < 0.92 else Vector3.RIGHT)
+		var rim_xf := Transform3D(rim_basis * Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), rim_center)
+		var rim_col := _active_palette.text.lerp(_active_palette.secondary, 0.25)
+		rim_col.a = 0.92
+		VectorscopeGeometry.draw_orbit_ellipse(_renderer, rim_r, rim_r, rim_col, 1.15, 0.0, 0.5, 0.0, 1.0, rim_xf, _curve_lod_segments(star_pos, rim_r, 96))
+
+	# 2. Single functional dashed orbital-lock ring (matching REGULUS's orbit_r = 360m gravity well)
+	if dist < 45000.0:
+		var r2_xf := Transform3D(Basis.IDENTITY, star_pos)
+		var c2 := _active_palette.secondary
+		c2.a = 0.72
+		VectorscopeGeometry.draw_orbit_ellipse(_renderer, 360.0, 360.0, c2, 0.9, 0.24, 0.5, _time * 0.10, 1.0, r2_xf, 160)
+
+	# 3. Animated true-circular solar prominence loops slowly arcing from one footpoint to the other
+	if dist < 16000.0:
+		var arc_segs := 28
+		var base_col := _active_palette.text.lerp(_active_palette.secondary, 0.25)
+		var apex_col := _active_palette.quaternary.lerp(_active_palette.text, 0.35)
+		for i in range(10):
+			var speed := 0.11 + 0.025 * float(i % 4) # Continuous smooth sweep with no frozen pause
+			var cycle := fposmod(_time * speed + float(i) * 0.53, 1.98)
+			# Grows 0->1, hits full arc at 1.0, and immediately starts draining off
+			var u_end := clampf(cycle, 0.0, 1.0)
+			var u_start := clampf(cycle - 0.98, 0.0, 1.0)
+			if u_end - u_start < 0.04:
+				continue
+			var life := sin(clampf(cycle / 1.98, 0.0, 1.0) * PI)
+			var phi := float(i) * 2.39996 + _time * 0.015
+			var lat := sin(float(i) * 1.73 + 0.4) * 0.85
+			var normal_dir := Vector3(cos(lat) * cos(phi), sin(lat), cos(lat) * sin(phi)).normalized()
+			var tangent := normal_dir.cross(Vector3.UP if absf(normal_dir.y) < 0.85 else Vector3.RIGHT).normalized()
+			var arch_r := star_r * (0.18 + 0.13 * float(i % 3))
+			var arch_center := star_pos + normal_dir * (star_r * 0.96)
+			var arc_pts := PackedVector3Array()
+			var arc_cols := PackedColorArray()
+			var steps := maxi(6, int(round(float(arc_segs) * (u_end - u_start))))
+			for s in range(steps + 1):
+				var frac := float(s) / float(steps)
+				var u := lerpf(u_start, u_end, frac)
+				var ang := u * PI
+				var pt := arch_center + tangent * (cos(ang) * arch_r) + normal_dir * (sin(ang) * arch_r)
+				# Even warm glow across the arc with softly tapered ends
+				var end_taper := sin(frac * PI)
+				var col_s := base_col.lerp(apex_col, sin(ang))
+				col_s.a = lerpf(0.22, 0.92, pow(end_taper, 0.55)) * maxf(life, 0.35)
+				arc_pts.append(pt)
+				arc_cols.append(col_s)
+			_renderer.add_polyline_3d(arc_pts, arc_cols, false, lerpf(0.75, 1.15, life), 0.0, 0.5, 0.0, 1.0, 0.0, Transform3D.IDENTITY, true)
+
 func _curve_lod_segments(world_pos: Vector3, radius: float, max_segs: int = 64) -> int:
 	var cam: Camera3D = _ship.get_camera()
 	var cam_pos: Vector3 = _ship.get_camera_transform().origin
@@ -1711,7 +1950,11 @@ func _curve_lod_segments(world_pos: Vector3, radius: float, max_segs: int = 64) 
 	return mini(max_segs, 24)
 
 func _draw_landmark_list(list: Array[Dictionary]) -> void:
+	var ship_pos := _ship.global_position if _ship else Vector3.ZERO
+	const LANDMARK_CULL_DIST_SQ := 22000.0 * 22000.0
 	for lm in list:
+		if ship_pos.distance_squared_to(lm["pos"]) > LANDMARK_CULL_DIST_SQ:
+			continue
 		var base_rot: Vector3 = lm["rot"]
 		var spin: Vector3 = lm.get("spin", Vector3.ZERO)
 		var euler := Vector3(deg_to_rad(base_rot.x), deg_to_rad(base_rot.y), deg_to_rad(base_rot.z)) + spin * _time

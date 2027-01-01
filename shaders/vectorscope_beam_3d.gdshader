@@ -24,7 +24,10 @@ uniform float hot_core_mix : hint_range(0.0, 1.0) = 0.62;
 uniform float flicker_amount : hint_range(0.0, 0.35) = 0.1;
 uniform float occluded_brightness : hint_range(0.05, 1.0) = 0.26;
 uniform float occluded_alpha : hint_range(0.1, 1.0) = 1.0;
+uniform float min_px_atten : hint_range(0.05, 1.0) = 0.075;
+uniform float dist_atten_scale : hint_range(0.0, 1.0) = 0.45;
 uniform float base_line_width : hint_range(0.2, 4.0) = 0.5;
+uniform float cap_scale : hint_range(0.0, 1.0) = 0.45;
 uniform float res_scale : hint_range(0.25, 4.0) = 1.0;
 uniform float time_sec = 0.0;
 
@@ -95,8 +98,8 @@ void vertex() {
 		// instead of stacking into a white orb.
 		float rs = max(res_scale, 0.25);
 		float px_atten = smoothstep(2.0 * rs, 34.0 * rs, seg_len_px);
-		float dist_atten = 1.0 - smoothstep(180.0, 1400.0, cam_dist) * 0.45;
-		float energy_comp = mix(0.075, 1.0, px_atten) * dist_atten;
+		float dist_atten = 1.0 - smoothstep(2500.0, 22000.0, cam_dist) * dist_atten_scale;
+		float energy_comp = mix(min_px_atten, 1.0, px_atten) * dist_atten;
 
 		// Exact face-occlusion check on the GPU (both normals are exact raw floats — no sRGB corruption!)
 		// Note: in Godot 4 spatial shaders, cross(NORMAL, TANGENT) * tangent.w = BINORMAL, so recover sign from:
@@ -106,19 +109,17 @@ void vertex() {
 		vec3 n1_local = vec3(UV2.x, UV2.y, n1_z);
 		vec3 n1 = normalize((MODEL_MATRIX * vec4(n1_local, 0.0)).xyz);
 		vec3 to_cam = CAMERA_POSITION_WORLD - world_mid;
-		float vis = (dot(n0, to_cam) > 0.0 || dot(n1, to_cam) > 0.0) ? 1.0 : 0.0;
-		if (vis < 0.5) {
-			width_mult *= 0.82;
-		}
+		float ndv = max(dot(n0, to_cam), dot(n1, to_cam));
+		float vis = smoothstep(-0.06, 0.14, ndv);
+		width_mult *= mix(0.82, 1.0, vis);
 
 		// Apply minimum phosphor width floor scaled by resolution AFTER occlusion width reduction (matches CPU)
 		float min_half_w = 1.35 * max(res_scale, 0.25);
 		float raw_half_w = base_line_width * width_mult * clamp(28.0 / cam_dist, 0.72, 2.2) * max(res_scale, 0.25);
 		float half_w = max(raw_half_w, min_half_w);
 
-		// Slightly tighter endcap extension so 5 icosahedron edges meeting at a vertex
+		// Slightly tighter endcap extension so edges meeting at a vertex
 		// stay smoothly joined without flaring into harsh white pinpoints.
-		float cap_scale = 0.45;
 		vec2 offset_px = normal_px * (perp_sign * half_w) + tangent * (end_sign * half_w * cap_scale);
 		vec2 offset_ndc = (offset_px / (vp_size * 0.5)) * clip_this.w;
 

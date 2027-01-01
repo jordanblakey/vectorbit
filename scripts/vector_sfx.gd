@@ -37,6 +37,7 @@ func _ready() -> void:
 
 	_streams["hyperspace_charge"] = _pokey_hyperspace_charge(2.2, 1.35, 0.34)
 	_streams["hyperspace_exit"] = _pokey_hyperspace_exit(0.62, 0.48)
+	_streams["warp_denied"] = _pokey_arpeggio([240.0, 175.0], 0.045, 0.13, "triangle")
 	_streams["hyperspace_drone"] = _pokey_hyperspace_drone(4.0, 0.28)
 	_streams["thruster_loop"] = _pokey_thruster_rumble(4.0, 48.0, 0.30)
 	_streams["rcs_loop"] = _pokey_rcs_hiss(0.6, 6800.0, 0.22)
