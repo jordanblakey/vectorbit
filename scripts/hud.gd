@@ -9,7 +9,16 @@ var _world: Node
 var _stats_label: Label
 var _course_hud_label: Label
 var _banner_label: Label
+var _alert_panel: VBoxContainer
+var _alert_header_panel: PanelContainer
+var _alert_header_style: StyleBoxFlat
+var _alert_label: Label
+var _alert_sub_label: Label
+var _alert_time: float = 0.0
+var _alert_was_active: bool = false
+var _alert_blink_was_on: bool = false
 var _gravity_minimap: Control
+var _minimap_alpha: float = 0.0
 var _music_player_panel: PanelContainer
 var _music_lcd_lbl: Label
 var _music_name_lbl: Label
@@ -98,6 +107,60 @@ func _ready() -> void:
 	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_banner_label.visible = false
 	margin.add_child(_banner_label)
+
+	# Two-tone CRT hazard warning: tight reversed-out "WARNING" strip + dark orange-red detail line below
+	var alert_header_font := FontVariation.new()
+	alert_header_font.base_font = mono_font
+	alert_header_font.variation_embolden = 0.55
+	alert_header_font.spacing_glyph = 2
+
+	_alert_panel = VBoxContainer.new()
+	_alert_panel.anchor_left = 0.5
+	_alert_panel.anchor_right = 0.5
+	_alert_panel.anchor_top = 0.09
+	_alert_panel.anchor_bottom = 0.09
+	_alert_panel.offset_left = -120
+	_alert_panel.offset_right = 120
+	_alert_panel.offset_top = 0
+	_alert_panel.offset_bottom = 44
+	_alert_panel.alignment = BoxContainer.ALIGNMENT_CENTER
+	_alert_panel.add_theme_constant_override("separation", 3)
+	_alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alert_panel.visible = false
+	add_child(_alert_panel)
+
+	_alert_header_panel = PanelContainer.new()
+	_alert_header_panel.size_flags_horizontal = Control.SIZE_FILL
+	_alert_header_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alert_header_style = StyleBoxFlat.new()
+	_alert_header_style.bg_color = Color(1.0, 0.45, 0.08, 0.98)
+	_alert_header_style.set_corner_radius_all(0)
+	_alert_header_style.content_margin_left = 8
+	_alert_header_style.content_margin_right = 8
+	_alert_header_style.content_margin_top = 1
+	_alert_header_style.content_margin_bottom = 1
+	_alert_header_panel.add_theme_stylebox_override("panel", _alert_header_style)
+	_alert_panel.add_child(_alert_header_panel)
+
+	_alert_label = Label.new()
+	_alert_label.add_theme_font_override("font", alert_header_font)
+	_alert_label.add_theme_font_size_override("font_size", 14)
+	_alert_label.add_theme_color_override("font_color", Color(0.05, 0.02, 0.01, 1.0))
+	_alert_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_alert_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_alert_label.text = "WARNING"
+	_alert_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alert_header_panel.add_child(_alert_label)
+
+	_alert_sub_label = Label.new()
+	if mono_font:
+		_alert_sub_label.add_theme_font_override("font", mono_font)
+	_alert_sub_label.add_theme_font_size_override("font_size", 13)
+	_alert_sub_label.add_theme_color_override("font_color", Color(1.0, 0.34, 0.04, 0.98))
+	_alert_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_alert_sub_label.text = "EXTREME RADIATION"
+	_alert_sub_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alert_panel.add_child(_alert_sub_label)
 
 	# Put the hexagonal gravity-well minimap on its own layer BEHIND CRTLayer so it gets
 	# authentic CRT phosphor glow & subtle RGB shift while all text UI stays razor sharp.
@@ -414,9 +477,9 @@ func _finish_rebind(ev: InputEvent) -> void:
 	if _controls_status_lbl:
 		_controls_status_lbl.text = "[%s] %s -> %s" % [_controls_profile.to_upper(), String(act).to_upper(), ControlsConfig.format_event(ev)]
 
-func _play_ui_sfx(id: String) -> void:
+func _play_ui_sfx(id: String, volume_db: float = -11.0) -> void:
 	if _world and _world.has_method("play_sfx"):
-		_world.play_sfx(id, -11.0)
+		_world.play_sfx(id, volume_db)
 
 func _ensure_ui_gamepad_bindings() -> void:
 	for pair in [
@@ -734,9 +797,58 @@ func _process(delta: float) -> void:
 		_music_player_panel.visible = paused
 	if _gravity_minimap:
 		var map_open: bool = _world != null and _world.has_method("is_star_map_open") and _world.is_star_map_open()
-		_gravity_minimap.visible = (not paused) and (not map_open)
+		var has_nearby_well := false
+		if not paused and not map_open and _world and _world.has_method("get_gravity_sources"):
+			var gs_list: Array[Dictionary] = _world.get_gravity_sources()
+			for gs in gs_list:
+				var sp: Vector3 = gs["pos"]
+				if _ship.global_position.distance_to(sp) <= 3000.0:
+					has_nearby_well = true
+					break
+		var target_mm_alpha := 1.0 if (has_nearby_well and not paused and not map_open) else 0.0
+		var fade_rate := 3.8 if target_mm_alpha > _minimap_alpha else 1.8
+		_minimap_alpha = move_toward(_minimap_alpha, target_mm_alpha, delta * fade_rate)
+		_gravity_minimap.visible = _minimap_alpha > 0.005
 		if _gravity_minimap.visible:
+			_gravity_minimap.modulate = Color(1.0, 1.0, 1.0, _minimap_alpha)
 			_gravity_minimap.call("update_state", _world, _ship)
+	if _alert_panel:
+		var map_open_a: bool = _world != null and _world.has_method("is_star_map_open") and _world.is_star_map_open()
+		var in_hazard := false
+		var hazard_severity := 0.0
+		if not paused and not map_open_a and _world and _world.has_method("get_gravity_sources"):
+			var sources_a: Array[Dictionary] = _world.get_gravity_sources()
+			for gs in sources_a:
+				var sp: Vector3 = gs["pos"]
+				var dist_a := _ship.global_position.distance_to(sp)
+				var warn_r: float = float(gs.get("orbit_r", 260.0)) * 0.85
+				var min_r: float = float(gs.get("min_r", 140.0))
+				if dist_a < warn_r:
+					in_hazard = true
+					hazard_severity = maxf(hazard_severity, clampf((warn_r - dist_a) / maxf(warn_r - min_r, 1.0), 0.0, 1.0))
+		_alert_panel.visible = in_hazard
+		if in_hazard:
+			var acc_col := Color(1.0, 0.45, 0.08, 1.0)
+			if _world and _world.has_method("get_palette_accent_color"):
+				acc_col = _world.get_palette_accent_color()
+			if _alert_header_style:
+				_alert_header_style.bg_color = Color(acc_col.r, acc_col.g, acc_col.b, 0.98)
+			if _alert_sub_label:
+				_alert_sub_label.add_theme_color_override("font_color", Color(acc_col.r, acc_col.g, acc_col.b, 0.98))
+			if not _alert_was_active:
+				_alert_time = 0.0
+				_alert_blink_was_on = false
+			else:
+				_alert_time += delta * 1.8 # ~0.555 s period matched to ship general-alarm chime
+			var blink_on := fmod(_alert_time, 1.0) < 0.65
+			if blink_on and not _alert_blink_was_on:
+				_play_ui_sfx("hazard_warn", -12.0)
+			_alert_blink_was_on = blink_on
+			_alert_panel.modulate = Color(1.0, 1.0, 1.0, 1.0 if blink_on else 0.0)
+		else:
+			_alert_time = 0.0
+			_alert_blink_was_on = false
+		_alert_was_active = in_hazard
 	if _pause_menu:
 		_pause_menu.visible = paused
 		if paused:

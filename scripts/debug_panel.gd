@@ -40,6 +40,15 @@ var _color_pickers: Dictionary = {}
 var _sliders: Dictionary = {}
 var _value_labels: Dictionary = {}
 
+# Canonical CRT instrument-panel tokens (zero corner radius, fully opaque solid accents)
+const UI_TEAL := Color(0.0, 0.79, 0.59, 1.0)     # quaternary
+const UI_AMBER := Color(1.0, 0.62, 0.0, 1.0)     # pure supersaturated amber (matches star surface)
+const UI_ORANGE := Color(0.92, 0.28, 0.04, 1.0)  # dark reddish-orange accent
+const UI_BLUE := Color(0.08, 0.44, 1.0, 1.0)     # electric blue secondary
+const UI_INK := Color(0.04, 0.03, 0.02, 1.0)     # dark text on reversed headers
+var _header_font: FontVariation
+var _slider_style_cache: Dictionary = {}
+
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	if world_path != NodePath():
@@ -83,6 +92,10 @@ func _set_open(open: bool) -> void:
 
 func _build_ui() -> void:
 	var mono_font: Font = load("res://assets/fonts/ShareTechMono-Regular.ttf")
+	_header_font = FontVariation.new()
+	_header_font.base_font = mono_font
+	_header_font.variation_embolden = 0.55
+	_header_font.spacing_glyph = 2
 	var title_font: Font = mono_font
 
 	var root := Control.new()
@@ -121,10 +134,10 @@ func _build_ui() -> void:
 	_panel.offset_bottom = -92
 
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.05, 0.065, 0.085, 0.90)
-	style.border_color = Color(0.28, 0.65, 0.72, 0.55)
+	style.bg_color = Color(0.04, 0.055, 0.072, 0.92)
+	style.border_color = Color(UI_TEAL.r, UI_TEAL.g, UI_TEAL.b, 0.62)
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(6)
+	style.set_corner_radius_all(0)
 	_panel.add_theme_stylebox_override("panel", style)
 	root.add_child(_panel)
 
@@ -137,6 +150,22 @@ func _build_ui() -> void:
 
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var vbar := scroll.get_v_scroll_bar()
+	if vbar:
+		var sb_track := StyleBoxFlat.new()
+		sb_track.bg_color = Color(0.02, 0.04, 0.05, 0.7)
+		sb_track.set_corner_radius_all(0)
+		sb_track.content_margin_left = 4
+		sb_track.content_margin_right = 4
+		var sb_grab := StyleBoxFlat.new()
+		sb_grab.bg_color = UI_TEAL
+		sb_grab.set_corner_radius_all(0)
+		var sb_grab_hi := sb_grab.duplicate() as StyleBoxFlat
+		sb_grab_hi.bg_color = Color(0.45, 1.0, 0.88, 1.0)
+		vbar.add_theme_stylebox_override("scroll", sb_track)
+		vbar.add_theme_stylebox_override("grabber", sb_grab)
+		vbar.add_theme_stylebox_override("grabber_highlight", sb_grab_hi)
+		vbar.add_theme_stylebox_override("grabber_pressed", sb_grab_hi)
 	margin.add_child(scroll)
 
 	var inner_pad := MarginContainer.new()
@@ -163,7 +192,11 @@ func _build_ui() -> void:
 	pal_row.add_child(pal_lbl)
 
 	_palette_option = OptionButton.new()
-	_palette_option.custom_minimum_size = Vector2(150, 0)
+	_palette_option.custom_minimum_size = Vector2(150, 24)
+	if mono_font:
+		_palette_option.add_theme_font_override("font", mono_font)
+	_palette_option.add_theme_font_size_override("font_size", 11)
+	_apply_vector_button_style(_palette_option)
 	if _world and _world.has_method("get_palette_names"):
 		var names: Array[String] = _world.get_palette_names()
 		for n in names:
@@ -173,7 +206,7 @@ func _build_ui() -> void:
 
 	# Palette colors
 	_add_divider(vbox)
-	_add_header(vbox, "PALETTE COLORS", mono_font, 11)
+	_add_header(vbox, "PALETTE COLORS", mono_font, 11, UI_TEAL)
 	var color_grid := GridContainer.new()
 	color_grid.columns = 2
 	color_grid.add_theme_constant_override("h_separation", 10)
@@ -202,6 +235,15 @@ func _build_ui() -> void:
 		var picker := ColorPickerButton.new()
 		picker.custom_minimum_size = Vector2(36, 20)
 		picker.edit_alpha = true
+		var sw_style := StyleBoxFlat.new()
+		sw_style.bg_color = Color(0.03, 0.04, 0.05, 1.0)
+		sw_style.border_color = Color(UI_TEAL.r, UI_TEAL.g, UI_TEAL.b, 0.55)
+		sw_style.set_border_width_all(1)
+		sw_style.set_corner_radius_all(0)
+		picker.add_theme_stylebox_override("normal", sw_style)
+		picker.add_theme_stylebox_override("hover", sw_style)
+		picker.add_theme_stylebox_override("pressed", sw_style)
+		picker.add_theme_stylebox_override("focus", sw_style)
 		var r_key: String = role[0]
 		picker.color_changed.connect(func(c: Color) -> void: _on_color_changed(r_key, c))
 		row.add_child(picker)
@@ -210,51 +252,51 @@ func _build_ui() -> void:
 
 	# Beam & Occlusion knobs
 	_add_divider(vbox)
-	_add_header(vbox, "BEAM & OCCLUSION", mono_font, 11)
-	_add_slider(vbox, "line_width", "Line Width", 0.5, 5.0, 0.05, mono_font)
-	_add_slider(vbox, "core_intensity", "Beam Core Intensity", 0.2, 4.5, 0.05, mono_font)
-	_add_slider(vbox, "halo_intensity", "Phosphor Halo", 0.0, 2.5, 0.05, mono_font)
-	_add_slider(vbox, "flicker_amount", "Beam Flicker", 0.0, 0.35, 0.01, mono_font)
-	_add_slider(vbox, "wobble_amount", "Beam Wobble", 0.0, 2.0, 0.05, mono_font)
-	_add_slider(vbox, "occluded_brightness", "Back Edge Brightness", 0.05, 1.0, 0.01, mono_font)
-	_add_slider(vbox, "occluded_alpha", "Back Edge Alpha", 0.1, 1.0, 0.01, mono_font)
-	_add_slider(vbox, "smooth_join_scale", "Curve Joint Overlap", 0.0, 0.6, 0.01, mono_font)
+	_add_header(vbox, "BEAM & OCCLUSION", mono_font, 11, UI_AMBER)
+	_add_slider(vbox, "line_width", "Line Width", 0.5, 5.0, 0.05, mono_font, UI_AMBER)
+	_add_slider(vbox, "core_intensity", "Beam Core Intensity", 0.2, 4.5, 0.05, mono_font, UI_AMBER)
+	_add_slider(vbox, "halo_intensity", "Phosphor Halo", 0.0, 2.5, 0.05, mono_font, UI_AMBER)
+	_add_slider(vbox, "flicker_amount", "Beam Flicker", 0.0, 0.35, 0.01, mono_font, UI_AMBER)
+	_add_slider(vbox, "wobble_amount", "Beam Wobble", 0.0, 2.0, 0.05, mono_font, UI_AMBER)
+	_add_slider(vbox, "occluded_brightness", "Back Edge Brightness", 0.05, 1.0, 0.01, mono_font, UI_AMBER)
+	_add_slider(vbox, "occluded_alpha", "Back Edge Alpha", 0.1, 1.0, 0.01, mono_font, UI_AMBER)
+	_add_slider(vbox, "smooth_join_scale", "Curve Joint Overlap", 0.0, 0.6, 0.01, mono_font, UI_AMBER)
 
 	# CRT Post-Process knobs
 	_add_divider(vbox)
-	_add_header(vbox, "CRT POST-PROCESS", mono_font, 11)
-	_add_slider(vbox, "persistence", "Phosphor Persistence", 0.0, 0.96, 0.01, mono_font)
-	_add_slider(vbox, "bloom_lift", "CRT Bloom Lift", 0.0, 1.0, 0.01, mono_font)
-	_add_slider(vbox, "aberration", "RGB Shift / Aberration", 0.0, 0.012, 0.0002, mono_font)
-	_add_slider(vbox, "grain_strength", "Film Grain", 0.0, 0.08, 0.001, mono_font)
-	_add_slider(vbox, "scanline_strength", "Scanlines", 0.0, 0.35, 0.005, mono_font)
-	_add_slider(vbox, "vignette_strength", "Vignette", 0.0, 0.85, 0.01, mono_font)
+	_add_header(vbox, "CRT POST-PROCESS", mono_font, 11, UI_ORANGE)
+	_add_slider(vbox, "persistence", "Phosphor Persistence", 0.0, 0.96, 0.01, mono_font, UI_ORANGE)
+	_add_slider(vbox, "bloom_lift", "CRT Bloom Lift", 0.0, 1.0, 0.01, mono_font, UI_ORANGE)
+	_add_slider(vbox, "aberration", "RGB Shift / Aberration", 0.0, 0.012, 0.0002, mono_font, UI_ORANGE)
+	_add_slider(vbox, "grain_strength", "Film Grain", 0.0, 0.08, 0.001, mono_font, UI_ORANGE)
+	_add_slider(vbox, "scanline_strength", "Scanlines", 0.0, 0.35, 0.005, mono_font, UI_ORANGE)
+	_add_slider(vbox, "vignette_strength", "Vignette", 0.0, 0.85, 0.01, mono_font, UI_ORANGE)
 
 	# Flight Tuning knobs
 	_add_divider(vbox)
-	_add_header(vbox, "FLIGHT TUNING", mono_font, 11)
-	_add_slider(vbox, "brake_damping", "Braking Power", 0.2, 6.0, 0.05, mono_font)
-	_add_slider(vbox, "roll_damping", "Roll Damping", 0.0, 8.0, 0.1, mono_font)
-	_add_slider(vbox, "jump_distance", "Jump Distance", 40.0, 500.0, 10.0, mono_font)
-	_add_slider(vbox, "jump_duration", "Jump Duration", 0.2, 2.5, 0.05, mono_font)
-	_add_slider(vbox, "jump_exponent", "Jump Exponent", 2.0, 24.0, 0.5, mono_font)
+	_add_header(vbox, "FLIGHT TUNING", mono_font, 11, UI_BLUE)
+	_add_slider(vbox, "brake_damping", "Braking Power", 0.2, 6.0, 0.05, mono_font, UI_BLUE)
+	_add_slider(vbox, "roll_damping", "Roll Damping", 0.0, 8.0, 0.1, mono_font, UI_BLUE)
+	_add_slider(vbox, "jump_distance", "Jump Distance", 40.0, 500.0, 10.0, mono_font, UI_BLUE)
+	_add_slider(vbox, "jump_duration", "Jump Duration", 0.2, 2.5, 0.05, mono_font, UI_BLUE)
+	_add_slider(vbox, "jump_exponent", "Jump Exponent", 2.0, 24.0, 0.5, mono_font, UI_BLUE)
 
 	# Starfield knobs
 	_add_divider(vbox)
-	_add_header(vbox, "STARFIELD", mono_font, 11)
-	_add_slider(vbox, "star_count", "Star Count", 40.0, 3000.0, 20.0, mono_font)
-	_add_slider(vbox, "star_intensity", "Star Intensity", 0.2, 2.2, 0.05, mono_font)
-	_add_slider(vbox, "star_variance", "Star Variance", 0.0, 1.0, 0.05, mono_font)
-	_add_slider(vbox, "star_color_variance", "Star Color Variance", 0.0, 1.0, 0.05, mono_font)
-	_add_slider(vbox, "star_trail_strength", "Star Trails", 0.0, 1.0, 0.05, mono_font)
-	_add_slider(vbox, "extra_landmarks", "Stress Objects", 0.0, 120.0, 5.0, mono_font)
-	_add_slider(vbox, "extra_icosahedrons", "CPU Icosahedrons", 0.0, 3000.0, 50.0, mono_font)
-	_add_slider(vbox, "gpu_instanced_icos", "GPU Instanced Icos", 0.0, 3000.0, 50.0, mono_font)
-	_add_slider(vbox, "gpu_mesh_tris", "GPU Single Mesh Tris", 0.0, 100000.0, 2000.0, mono_font)
+	_add_header(vbox, "STARFIELD", mono_font, 11, UI_TEAL)
+	_add_slider(vbox, "star_count", "Star Count", 40.0, 3000.0, 20.0, mono_font, UI_TEAL)
+	_add_slider(vbox, "star_intensity", "Star Intensity", 0.2, 2.2, 0.05, mono_font, UI_TEAL)
+	_add_slider(vbox, "star_variance", "Star Variance", 0.0, 1.0, 0.05, mono_font, UI_TEAL)
+	_add_slider(vbox, "star_color_variance", "Star Color Variance", 0.0, 1.0, 0.05, mono_font, UI_TEAL)
+	_add_slider(vbox, "star_trail_strength", "Star Trails", 0.0, 1.0, 0.05, mono_font, UI_TEAL)
+	_add_slider(vbox, "extra_landmarks", "Stress Objects", 0.0, 120.0, 5.0, mono_font, UI_TEAL)
+	_add_slider(vbox, "extra_icosahedrons", "CPU Icosahedrons", 0.0, 3000.0, 50.0, mono_font, UI_TEAL)
+	_add_slider(vbox, "gpu_instanced_icos", "GPU Instanced Icos", 0.0, 3000.0, 50.0, mono_font, UI_TEAL)
+	_add_slider(vbox, "gpu_mesh_tris", "GPU Single Mesh Tris", 0.0, 100000.0, 2000.0, mono_font, UI_TEAL)
 
 	# Live Joystick / HOTAS diagnostic readout
 	_add_divider(vbox)
-	_add_header(vbox, "JOYSTICK / HOTAS", mono_font, 11)
+	_add_header(vbox, "JOYSTICK / HOTAS", mono_font, 11, UI_AMBER)
 	_joy_label = Label.new()
 	if mono_font:
 		_joy_label.add_theme_font_override("font", mono_font)
@@ -367,7 +409,26 @@ func _apply_vector_button_style(btn: Button) -> void:
 	btn.add_theme_color_override("font_hover_color", Color(0.95, 1.0, 1.0, 1.0))
 	btn.add_theme_color_override("font_pressed_color", Color(0.95, 1.0, 1.0, 1.0))
 
-func _add_header(parent: Node, text: String, font: Font, size: int) -> void:
+func _add_header(parent: Node, text: String, font: Font, size: int, bg_color: Color = Color(0, 0, 0, 0)) -> void:
+	if bg_color.a > 0.0:
+		var bar := PanelContainer.new()
+		bar.size_flags_horizontal = Control.SIZE_FILL
+		var bs := StyleBoxFlat.new()
+		bs.bg_color = bg_color
+		bs.set_corner_radius_all(0)
+		bs.content_margin_left = 6
+		bs.content_margin_right = 6
+		bs.content_margin_top = 1
+		bs.content_margin_bottom = 1
+		bar.add_theme_stylebox_override("panel", bs)
+		var lbl := Label.new()
+		lbl.text = text
+		lbl.add_theme_font_override("font", _header_font if _header_font else font)
+		lbl.add_theme_font_size_override("font_size", size)
+		lbl.add_theme_color_override("font_color", UI_INK)
+		bar.add_child(lbl)
+		parent.add_child(bar)
+		return
 	var lbl := Label.new()
 	lbl.text = text
 	if font:
@@ -378,10 +439,48 @@ func _add_header(parent: Node, text: String, font: Font, size: int) -> void:
 
 func _add_divider(parent: Node) -> void:
 	var sep := HSeparator.new()
-	sep.add_theme_constant_override("separation", 8)
+	sep.add_theme_constant_override("separation", 6)
+	var ss := StyleBoxFlat.new()
+	ss.bg_color = Color(UI_TEAL.r, UI_TEAL.g, UI_TEAL.b, 0.22)
+	ss.content_margin_top = 0
+	ss.content_margin_bottom = 1
+	sep.add_theme_stylebox_override("separator", ss)
 	parent.add_child(sep)
 
-func _add_slider(parent: Node, key: String, label_text: String, min_v: float, max_v: float, step: float, font: Font) -> void:
+func _get_slider_styles(accent: Color) -> Dictionary:
+	var key := accent.to_html(false)
+	if _slider_style_cache.has(key):
+		return _slider_style_cache[key]
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0.03, 0.045, 0.06, 1.0)
+	track.border_color = Color(accent.r, accent.g, accent.b, 0.32)
+	track.set_border_width_all(1)
+	track.set_corner_radius_all(0)
+	track.content_margin_top = 4
+	track.content_margin_bottom = 4
+
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(accent.r, accent.g, accent.b, 0.42)
+	fill.set_corner_radius_all(0)
+	fill.content_margin_top = 4
+	fill.content_margin_bottom = 4
+
+	var fill_hi := fill.duplicate() as StyleBoxFlat
+	fill_hi.bg_color = Color(accent.r, accent.g, accent.b, 0.65)
+
+	var img := Image.create(10, 14, false, Image.FORMAT_RGBA8)
+	img.fill(Color(accent.r, accent.g, accent.b, 1.0))
+	var grab_tex := ImageTexture.create_from_image(img)
+
+	var img_hi := Image.create(10, 14, false, Image.FORMAT_RGBA8)
+	img_hi.fill(accent.lerp(Color.WHITE, 0.35))
+	var grab_hi_tex := ImageTexture.create_from_image(img_hi)
+
+	var pack := {"track": track, "fill": fill, "fill_hi": fill_hi, "grab": grab_tex, "grab_hi": grab_hi_tex}
+	_slider_style_cache[key] = pack
+	return pack
+
+func _add_slider(parent: Node, key: String, label_text: String, min_v: float, max_v: float, step: float, font: Font, accent: Color = UI_TEAL) -> void:
 	var header := HBoxContainer.new()
 	parent.add_child(header)
 
@@ -391,14 +490,15 @@ func _add_slider(parent: Node, key: String, label_text: String, min_v: float, ma
 	if font:
 		lbl.add_theme_font_override("font", font)
 	lbl.add_theme_font_size_override("font_size", 11)
-	lbl.add_theme_color_override("font_color", Color(0.78, 0.86, 0.9, 0.85))
+	lbl.add_theme_color_override("font_color", Color(0.78, 0.86, 0.9, 0.88))
 	header.add_child(lbl)
 
 	var val_lbl := Label.new()
 	if font:
 		val_lbl.add_theme_font_override("font", font)
 	val_lbl.add_theme_font_size_override("font_size", 11)
-	val_lbl.add_theme_color_override("font_color", Color(0.55, 0.92, 0.88, 0.9))
+	var val_col := accent.lerp(Color(1.0, 0.98, 0.92, 1.0), 0.08)
+	val_lbl.add_theme_color_override("font_color", val_col)
 	header.add_child(val_lbl)
 
 	var slider := HSlider.new()
@@ -406,7 +506,14 @@ func _add_slider(parent: Node, key: String, label_text: String, min_v: float, ma
 	slider.max_value = max_v
 	slider.step = step
 	slider.scrollable = false
+	slider.focus_mode = Control.FOCUS_NONE
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var st := _get_slider_styles(accent)
+	slider.add_theme_stylebox_override("slider", st["track"])
+	slider.add_theme_stylebox_override("grabber_area", st["fill"])
+	slider.add_theme_stylebox_override("grabber_area_highlight", st["fill_hi"])
+	slider.add_theme_icon_override("grabber", st["grab"])
+	slider.add_theme_icon_override("grabber_highlight", st["grab_hi"])
 	slider.value_changed.connect(func(v: float) -> void: _on_slider_changed(key, v))
 	parent.add_child(slider)
 

@@ -234,7 +234,7 @@ static func draw(
 	# Hint bar
 	var hint_col := palette.text
 	hint_col.a = 0.68
-	VectorscopeFont.draw_text_centered(r, "CLICK OR A/D+ENTER: WAYPOINT  |  T: FAST TRAVEL  |  RMB: CLEAR  |  TAB: CLOSE", Vector2(sc.x, vp_size.y * 0.91), 9.8 * scale_factor, 0.62, 0.2, hint_col, 0.7, 1.0, 0.0)
+	VectorscopeFont.draw_text_centered(r, "T: FAST TRAVEL  |  TAB: CLOSE", Vector2(sc.x, vp_size.y * 0.92), 9.8 * scale_factor, 0.62, 0.2, hint_col, 0.7, 1.0, 0.0)
 
 	r.end_frame()
 

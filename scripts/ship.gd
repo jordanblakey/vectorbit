@@ -86,6 +86,19 @@ var _drone_p1: float = 0.0
 var _drone_p2: float = 0.0
 var _drone_p3: float = 0.0
 var _drone_gain: float = 0.0
+var _radiation_level: float = 0.0
+var _lfsr_rad: int = 0x1E4D1
+var _rad_dead_samples: int = 0
+# 4-voice damped piezo resonator modeled on assets/sfx/geiger-muller-counter.wav
+# (dual modes at ~2050 Hz + ~2475 Hz, ~0.75 ms attack, ~10 ms decay, zero DC pop)
+var _rad_age := PackedInt32Array([-1, -1, -1, -1])
+var _rad_p1 := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _rad_p2 := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _rad_d1 := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _rad_d2 := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _rad_env := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _rad_amp := PackedFloat32Array([0.0, 0.0, 0.0, 0.0])
+var _rad_next_voice: int = 0
 var _sfx: VectorSFX
 var _world: Node
 
@@ -281,6 +294,7 @@ func _physics_process(delta: float) -> void:
 	# (otherwise the speed cap artificially bleeds energy and drags orbits into the star!).
 	_orbital_lock_active = false
 	_orbital_lock_name = ""
+	_radiation_level = 0.0
 	var manual_override := _local_input.length() > 0.08 or boosting_active or braking or (_jump_timer > 0.0 or _jump_holding)
 	if _world and _world.has_method("get_gravity_sources") and not (_jump_timer > 0.0 or _jump_holding):
 		var grav_sources: Array[Dictionary] = _world.get_gravity_sources()
@@ -301,6 +315,11 @@ func _physics_process(delta: float) -> void:
 				# and RCS aligns you strictly onto the dashed orbital ring plane & velocity.
 				var orbit_r: float = float(gs.get("orbit_r", 260.0))
 				var orbit_normal: Vector3 = gs.get("orbit_normal", Vector3.UP)
+				# Radiation proximity ramps smoothly from faint ticks inside the ring to frantic crackle at surface
+				var warn_r := orbit_r * 1.15
+				if dist < warn_r:
+					var sev := clampf((warn_r - dist) / maxf(warn_r - min_r, 1.0), 0.0, 1.0)
+					_radiation_level = maxf(_radiation_level, sev)
 				if not manual_override and absf(dist - orbit_r) <= 60.0 and velocity.length() < 80.0:
 					_orbital_lock_active = true
 					_orbital_lock_name = String(gs.get("name", "STAR"))
@@ -519,6 +538,13 @@ func _pump_live_audio() -> void:
 	# Pan RCS hiss toward the active firing nozzle (strafing right fires the left wing nozzle)
 	var target_rcs_pan := clampf(-_strafe_val * 0.68, -0.68, 0.68)
 	var target_drone := 0.0 if (muted or warp_mag < 0.05) else (0.09 * warp_mag)
+	# Geiger counter click probability per sample (sparse ~3/s -> frantic ~95/s at surface)
+	var geiger_rate := 0.0 if (muted or _radiation_level < 0.02) else lerpf(3.0, 95.0, _radiation_level * _radiation_level)
+	var geiger_prob := geiger_rate / _live_sr
+	var geiger_amp := lerpf(0.08, 0.24, _radiation_level)
+	var rad_attack_samples := maxf(1.0, _live_sr * 0.00075) # ~0.75 ms attack matches real WAV
+	var rad_decay := pow(0.01, 1.0 / maxf(1.0, _live_sr * 0.0095)) # ~9.5 ms to -40 dB
+	var rad_dead_len := int(_live_sr * 0.003) # ~3 ms GM tube dead time
 
 	var inv_sr := 1.0 / _live_sr
 	var thr_clk_step := lerpf(lerpf(520.0, 680.0, normal_mag), 1080.0, boost_mag) * inv_sr
@@ -571,6 +597,43 @@ func _pump_live_audio() -> void:
 			if _drone_p3 >= 1.0: _drone_p3 -= 1.0
 			var d_osc := sin(_drone_p1 * TAU) * 0.42 + sin(_drone_p2 * TAU) * 0.38 + sin(_drone_p3 * TAU) * 0.20
 			center_out += d_osc * _drone_gain
+
+		# 4. Proximity Geiger counter: stochastic Poisson clicks using dual-mode damped piezo resonator
+		if _rad_dead_samples > 0:
+			_rad_dead_samples -= 1
+		if geiger_prob > 0.0:
+			var bg := ((_lfsr_rad >> 0) ^ (_lfsr_rad >> 5)) & 1
+			_lfsr_rad = (_lfsr_rad >> 1) | (bg << 16)
+			var u_rand := float(_lfsr_rad & 0xFFFF) / 65536.0
+			if u_rand < geiger_prob and _rad_dead_samples == 0:
+				var v := _rad_next_voice
+				_rad_next_voice = (_rad_next_voice + 1) & 3
+				var pitch_jit := 0.955 + float((_lfsr_rad >> 4) & 0xFF) / 255.0 * 0.09
+				var amp_jit := 0.78 + float((_lfsr_rad >> 8) & 0xFF) / 255.0 * 0.22
+				_rad_age[v] = 0
+				_rad_p1[v] = 0.0
+				_rad_p2[v] = 0.0
+				_rad_d1[v] = (2050.0 * pitch_jit) * inv_sr
+				_rad_d2[v] = (2475.0 * pitch_jit) * inv_sr
+				_rad_env[v] = 1.0
+				_rad_amp[v] = geiger_amp * amp_jit
+				_rad_dead_samples = rad_dead_len
+		for v in 4:
+			if _rad_age[v] >= 0:
+				var p1 := _rad_p1[v] + _rad_d1[v]
+				if p1 >= 1.0: p1 -= 1.0
+				var p2 := _rad_p2[v] + _rad_d2[v]
+				if p2 >= 1.0: p2 -= 1.0
+				_rad_p1[v] = p1
+				_rad_p2[v] = p2
+				var att := minf(1.0, float(_rad_age[v] + 1) / rad_attack_samples)
+				var ev := _rad_env[v]
+				center_out += (sin(p1 * TAU) * 0.56 + sin(p2 * TAU) * 0.44) * att * ev * _rad_amp[v]
+				ev *= rad_decay
+				_rad_env[v] = ev
+				_rad_age[v] += 1
+				if ev < 0.005:
+					_rad_age[v] = -1
 
 		# Equal-power stereo pan for the RCS cold-gas nozzle hiss
 		var pan_angle := (_rcs_pan * 0.5 + 0.5) * (PI * 0.5)
@@ -692,7 +755,7 @@ func draw_vectorscope(r: VectorscopeRenderer, palette: VectorscopePalette, time_
 	var boost_active := _boost_timer > 0.0
 	var main_active := _forward_mag > 0.03 or boost_active
 	var flicker := 0.90 + 0.16 * sin(time_sec * 42.0)
-	var plume_col := palette.secondary if boost_active else accent.lerp(primary, 0.25)
+	var plume_col := palette.secondary if boost_active else accent
 	var nozzle_center := Vector3(0.0, 0.08, 1.14)
 	var nozzle_radius := 0.32
 	var nozzle_pts := PackedVector3Array()

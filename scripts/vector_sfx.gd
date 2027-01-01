@@ -38,6 +38,7 @@ func _ready() -> void:
 	_streams["hyperspace_charge"] = _pokey_hyperspace_charge(2.2, 1.35, 0.34)
 	_streams["hyperspace_exit"] = _pokey_hyperspace_exit(0.62, 0.48)
 	_streams["warp_denied"] = _pokey_arpeggio([240.0, 175.0], 0.045, 0.13, "triangle")
+	_streams["hazard_warn"] = _synth_ship_alarm_chime(380.0, 0.46, 0.28)
 	_streams["hyperspace_drone"] = _pokey_hyperspace_drone(4.0, 0.28)
 	_streams["thruster_loop"] = _pokey_thruster_rumble(4.0, 48.0, 0.30)
 	_streams["rcs_loop"] = _pokey_rcs_hiss(0.6, 6800.0, 0.22)
@@ -369,6 +370,51 @@ func _pokey_thruster_arc(duration: float, low_clk: float, peak_clk: float, peak_
 		var env := _q4(env_raw)
 		samples[i] = (n_hold * 0.56 + sub * 0.44) * env * amp
 	return _pack_wav(samples)
+
+
+func _synth_ship_alarm_chime(base_hz: float, duration: float, peak_amp: float) -> AudioStreamWAV:
+	# Pure tonal ship general-alarm chime modeled on assets/sfx/Vectorbit SFX.wav
+	# (harmonics 1..4 at 1.00 / 0.39 / 0.24 / 0.12, smooth 45 ms swell, zero double-click transient)
+	var num_samples := int(SAMPLE_RATE * duration)
+	var bytes := PackedByteArray()
+	bytes.resize(num_samples * 2)
+	var att_s := 0.045
+	var norm := 1.0 / (1.0 + 0.39 + 0.24 + 0.12)
+	var p1 := 0.0
+	var p2 := 0.0
+	var p3 := 0.0
+	var p4 := 0.0
+	var inv_sr := 1.0 / float(SAMPLE_RATE)
+	for i in num_samples:
+		var t := float(i) * inv_sr
+		var env: float
+		if t < att_s:
+			env = sin((t / att_s) * (PI * 0.5))
+		else:
+			env = exp(-(t - att_s) * 4.8)
+		# Gentle tail fade over the last 25 ms so it never clicks on cutoff
+		var rem := duration - t
+		if rem < 0.025:
+			env *= maxf(rem / 0.025, 0.0)
+		p1 = fposmod(p1 + base_hz * inv_sr, 1.0)
+		p2 = fposmod(p2 + base_hz * 2.0 * inv_sr, 1.0)
+		p3 = fposmod(p3 + base_hz * 3.0 * inv_sr, 1.0)
+		p4 = fposmod(p4 + base_hz * 4.0 * inv_sr, 1.0)
+		var s := (
+			sin(p1 * TAU) * 1.0
+			+ sin(p2 * TAU) * 0.39
+			+ sin(p3 * TAU) * 0.24
+			+ sin(p4 * TAU) * 0.12
+		) * norm * env * peak_amp
+		var pcm := int(clampf(s, -1.0, 1.0) * 32767.0)
+		bytes[i * 2] = pcm & 0xFF
+		bytes[i * 2 + 1] = (pcm >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = SAMPLE_RATE
+	wav.stereo = false
+	wav.data = bytes
+	return wav
 
 
 func _pokey_arpeggio(notes: Array, note_len: float, amp: float, wave: String) -> AudioStreamWAV:

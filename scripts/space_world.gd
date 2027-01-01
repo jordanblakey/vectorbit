@@ -688,6 +688,9 @@ func get_palette_text_color() -> Color:
 func get_palette_primary_color() -> Color:
 	return _active_palette.primary if _active_palette else Color.CYAN
 
+func get_palette_accent_color() -> Color:
+	return _active_palette.accent if _active_palette else Color(1.0, 0.45, 0.08, 1.0)
+
 func _configure_shaders() -> void:
 	# User-tuned Jordan 4 look defaults
 	if _renderer:
@@ -1097,11 +1100,18 @@ func _setup_gpu_benchmark() -> void:
 		var init_reg_col := _active_palette.text.lerp(_active_palette.secondary, 0.35)
 		reg_mm.set_instance_custom_data(0, Color(init_reg_col.r, init_reg_col.g, init_reg_col.b, 1.0))
 		_regulus_beam_mat = _gpu_beam_mat.duplicate() as ShaderMaterial
-		_regulus_beam_mat.set_shader_parameter("min_px_atten", 0.35)
+		_regulus_beam_mat.shader = load("res://shaders/vectorscope_beam_mix.gdshader")
+		_regulus_beam_mat.render_priority = -10 # Strictly BEFORE front pass in gl_compatibility!
+		_regulus_beam_mat.set_shader_parameter("min_px_atten", 0.62)
 		_regulus_beam_mat.set_shader_parameter("dist_atten_scale", 0.72)
 		_regulus_beam_mat.set_shader_parameter("flicker_amount", 0.0)
-		_regulus_beam_mat.set_shader_parameter("cap_scale", 0.08)
-		_regulus_beam_mat.set_shader_parameter("occluded_brightness", 0.36)
+		_regulus_beam_mat.set_shader_parameter("cap_scale", 0.42)
+		_regulus_beam_mat.set_shader_parameter("occluded_brightness", 0.46)
+		_regulus_beam_mat.set_shader_parameter("pass_mode", -1.0) # Back hemisphere pass first
+		var reg_front := _regulus_beam_mat.duplicate() as ShaderMaterial
+		reg_front.render_priority = 10 # Strictly ON TOP of back pass
+		reg_front.set_shader_parameter("pass_mode", 1.0)
+		_regulus_beam_mat.next_pass = reg_front
 		_regulus_ico_mmi = MultiMeshInstance3D.new()
 		_regulus_ico_mmi.name = "RegulusIcosphere"
 		_regulus_ico_mmi.material_override = _regulus_beam_mat
@@ -1121,6 +1131,11 @@ func _setup_gpu_benchmark() -> void:
 			var init_v_col := _active_palette.accent
 			vega_mm.set_instance_custom_data(0, Color(init_v_col.r, init_v_col.g, init_v_col.b, 1.0))
 			_vega_beam_mat = _regulus_beam_mat.duplicate() as ShaderMaterial
+			_vega_beam_mat.render_priority = -10
+			var vega_front := _vega_beam_mat.duplicate() as ShaderMaterial
+			vega_front.render_priority = 10
+			vega_front.set_shader_parameter("pass_mode", 1.0)
+			_vega_beam_mat.next_pass = vega_front
 			_vega_ico_mmi = MultiMeshInstance3D.new()
 			_vega_ico_mmi.name = "VegaIcosphere"
 			_vega_ico_mmi.material_override = _vega_beam_mat
@@ -1743,21 +1758,45 @@ func _draw_visit_star() -> void:
 		c2.a = 0.68
 		VectorscopeGeometry.draw_orbit_ellipse(_renderer, 260.0, 260.0, c2, 0.9, 0.24, 0.5, _time * 0.12, 1.0, r2_xf, 160)
 
-	# 3. 16 flickering solar corona flare spikes when within approach range
+	# 3. 16 animated solar corona flares emerging from surface ripple rings and easing smoothly outward
 	if dist < 12000.0:
-		var flare_col := _active_palette.accent
-		var fade_col := _active_palette.accent
-		fade_col.a = 0.0
+		var base_col := _active_palette.accent
+		var hot_tip_col := base_col # Let beam core_intensity drive accent into the exact same glowing amber as VEGA
 		for i in range(16):
-			var phi := float(i) * (TAU / 16.0) + _time * 0.04
+			var speed := 0.14 + 0.03 * float(i % 4)
+			var cycle := fposmod(_time * speed + float(i) * 0.43, 1.85)
+			var raw_end := clampf(cycle, 0.0, 1.0)
+			var raw_start := clampf(cycle - 0.85, 0.0, 1.0)
+			# Ease-out cubic on head so it decelerates naturally; smoothstep on tail catching up
+			var u_end := 1.0 - pow(1.0 - raw_end, 3.0)
+			var u_start := raw_start * raw_start * (3.0 - 2.0 * raw_start)
+			if u_end - u_start < 0.025:
+				continue
+			var phi := float(i) * (TAU / 16.0) + _time * 0.018
 			var theta := sin(float(i) * 2.13 + 0.5) * 0.65
 			var dir := Vector3(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi)).normalized()
-			var len_f := star_r * (1.28 + 0.28 * absf(sin(_time * 1.9 + float(i) * 1.7)))
+			var max_ext := star_r * (0.34 + 0.20 * float(i % 3))
+			var p_start := star_pos + dir * (star_r + max_ext * u_start)
+			var p_end := star_pos + dir * (star_r + max_ext * u_end)
+			var life := sin(clampf(cycle / 1.85, 0.0, 1.0) * PI)
+			var c_tail := Color(base_col.r, base_col.g, base_col.b, 0.08 * life)
+			var c_head := Color(hot_tip_col.r, hot_tip_col.g, hot_tip_col.b, 0.98 * life)
 			_renderer.add_segment_3d(
-				star_pos + dir * star_r,
-				star_pos + dir * len_f,
-				flare_col, fade_col, 1.05, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0
+				p_start, p_end,
+				c_tail, c_head, lerpf(0.75, 1.15, life), 0.0, 0.5, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0
 			)
+
+			# Small expanding ripple ring right at the flare base tangent to the surface
+			if cycle < 1.15:
+				var r_prog := clampf(cycle / 1.15, 0.0, 1.0)
+				var ripple_r := lerpf(3.0, 22.0, 1.0 - pow(1.0 - r_prog, 2.0))
+				var ripple_alpha := (1.0 - r_prog) * (1.0 - r_prog) * 0.85
+				if ripple_alpha > 0.02:
+					var ref_up := Vector3.UP if absf(dir.y) < 0.92 else Vector3.RIGHT
+					var rip_basis := Basis.looking_at(-dir, ref_up)
+					var rip_xf := Transform3D(rip_basis * Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), star_pos + dir * star_r)
+					var rip_col := Color(base_col.r, base_col.g, base_col.b, ripple_alpha)
+					VectorscopeGeometry.draw_orbit_ellipse(_renderer, ripple_r, ripple_r, rip_col, 0.78, 0.0, 0.5, 0.0, 1.0, rip_xf, 32)
 
 func _build_regulus_icosphere(subdivisions: int = 2) -> void:
 	var t := (1.0 + sqrt(5.0)) * 0.5
@@ -1900,8 +1939,8 @@ func _draw_regulus_star() -> void:
 	# 3. Animated true-circular solar prominence loops slowly arcing from one footpoint to the other
 	if dist < 16000.0:
 		var arc_segs := 28
-		var base_col := _active_palette.text.lerp(_active_palette.secondary, 0.25)
-		var apex_col := _active_palette.quaternary.lerp(_active_palette.text, 0.35)
+		var base_col := _active_palette.text.lerp(_active_palette.secondary, 0.28)
+		var apex_col := _active_palette.text.lerp(Color(1.0, 1.0, 1.0, 1.0), 0.35)
 		for i in range(10):
 			var speed := 0.11 + 0.025 * float(i % 4) # Continuous smooth sweep with no frozen pause
 			var cycle := fposmod(_time * speed + float(i) * 0.53, 1.98)
@@ -1928,10 +1967,10 @@ func _draw_regulus_star() -> void:
 				# Even warm glow across the arc with softly tapered ends
 				var end_taper := sin(frac * PI)
 				var col_s := base_col.lerp(apex_col, sin(ang))
-				col_s.a = lerpf(0.22, 0.92, pow(end_taper, 0.55)) * maxf(life, 0.35)
+				col_s.a = lerpf(0.45, 1.0, pow(end_taper, 0.45)) * maxf(life, 0.55)
 				arc_pts.append(pt)
 				arc_cols.append(col_s)
-			_renderer.add_polyline_3d(arc_pts, arc_cols, false, lerpf(0.75, 1.15, life), 0.0, 0.5, 0.0, 1.0, 0.0, Transform3D.IDENTITY, true)
+			_renderer.add_polyline_3d(arc_pts, arc_cols, false, lerpf(1.45, 2.35, life), 0.0, 0.5, 0.0, 1.0, 0.0, Transform3D.IDENTITY, true)
 
 func _curve_lod_segments(world_pos: Vector3, radius: float, max_segs: int = 64) -> int:
 	var cam: Camera3D = _ship.get_camera()

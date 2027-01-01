@@ -12,7 +12,7 @@
 
 ## P1 — High
 
-- [ ] ******Replace Steam AppID/DepotID placeholders in `.github/workflows/deploy-steam-demo.yml` and `tools/steampipe/*.vdf`******
+- [ ] ****Replace Steam AppID/DepotID placeholders in `.github/workflows/deploy-steam-demo.yml` and `tools/steampipe/*.vdf`****
   - `todo: [type:chore | joy:3 | impact:P1 | energy:M | time:~4h]`
 - [ ] **Star discovery system (graph traversal loop):** — Star Map starts blank, letting you ping/mark the nearest undiscovered star; arriving at a star requires completing a system task to earn jump fuel and unlock the node permanently. Each star system can contain planets, moons, gate courses, asteroid belts, comets, satellites, space stations, etc. Once discovered, any star can be marked and jumped to directly.
   - `todo: [type:feature | joy:3 | impact:P1 | energy:M | time:~4h]`
