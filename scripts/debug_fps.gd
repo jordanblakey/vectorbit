@@ -35,9 +35,9 @@ func _ready() -> void:
 	_panel.anchor_right = 1.0
 	_panel.anchor_top = 1.0
 	_panel.anchor_bottom = 1.0
-	_panel.offset_left = -196
+	_panel.offset_left = -164
 	_panel.offset_right = -16
-	_panel.offset_top = -76
+	_panel.offset_top = -58
 	_panel.offset_bottom = -16
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
@@ -50,10 +50,10 @@ func _ready() -> void:
 	root.add_child(_panel)
 
 	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 8)
-	margin.add_theme_constant_override("margin_right", 8)
-	margin.add_theme_constant_override("margin_top", 5)
-	margin.add_theme_constant_override("margin_bottom", 6)
+	margin.add_theme_constant_override("margin_left", 6)
+	margin.add_theme_constant_override("margin_right", 6)
+	margin.add_theme_constant_override("margin_top", 3)
+	margin.add_theme_constant_override("margin_bottom", 4)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel.add_child(margin)
 
@@ -65,13 +65,13 @@ func _ready() -> void:
 	_fps_label = Label.new()
 	if mono_font:
 		_fps_label.add_theme_font_override("font", mono_font)
-	_fps_label.add_theme_font_size_override("font_size", 11)
+	_fps_label.add_theme_font_size_override("font_size", 10)
 	_fps_label.add_theme_color_override("font_color", Color(0.85, 1.0, 0.98, 0.9))
 	_fps_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(_fps_label)
 
 	_graph = _SparklineCanvas.new()
-	_graph.custom_minimum_size = Vector2(134, 30)
+	_graph.custom_minimum_size = Vector2(126, 18)
 	_graph.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(_graph)
 

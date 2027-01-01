@@ -1,0 +1,64 @@
+// VECTORBIT — Event Horizon (118 BPM, F# Minor, 48-bar loop)
+setcpm(118 / 4)
+
+const pad = note("<[f#3,c#4,e4,a4] [d3,a3,c#4,f#4] [b2,f#3,a3,d4] [c#3,g#3,b3,e4]>")
+    .s("triangle")
+    .detune(rand.range(-8, 8))
+    .lpf(sine.range(560, 1280).slow(8))
+    .attack(0.65)
+    .decay(0.4)
+    .sustain(0.8)
+    .release(1.4)
+    .room(0.62)
+    .gain(0.21)
+
+const arp = note("<[f#4 a4 c#5 e5 f#5 e5 c#5 a4] [d4 f#4 a4 c#5 d5 c#5 a4 f#4] [b3 d4 f#4 a4 b4 a4 f#4 d4] [c#4 e4 g#4 b4 c#5 b4 g#4 e4]>")
+    .s("triangle")
+    .lpf(sine.range(1500, 3800).slow(6))
+    .attack(0.01)
+    .decay(0.16)
+    .sustain(0.02)
+    .release(0.22)
+    .delay(0.52).delaytime(0.25).delayfeedback(0.52)
+    .room(0.6)
+    .pan(sine.range(0.2, 0.8).slow(4))
+    .gain(0.17)
+
+const lead = note("<[f#5 ~ ~ e5 ~ c#5 ~ ~] [d5 ~ ~ a4 ~ f#5 ~ ~] [b4 ~ d5 ~ f#5 ~ e5 ~] [g#5 ~ ~ f#5 ~ e5 ~ ~]>")
+    .s("sine")
+    .lpf(3000)
+    .attack(0.018)
+    .decay(0.28)
+    .sustain(0.06)
+    .release(0.45)
+    .delay(0.56).delaytime(0.375).delayfeedback(0.55)
+    .room(0.6)
+    .pan(sine.range(0.32, 0.68).slow(6))
+    .gain(0.18)
+
+const bass = note("<f#1 d1 b0 c#1>")
+    .s("sawtooth")
+    .lpf(280)
+    .attack(0.08)
+    .decay(0.25)
+    .sustain(0.68)
+    .release(0.45)
+    .room(0.18)
+    .gain(0.28)
+
+const pulse = s("bd ~ ~ ~ bd ~ ~ ~")
+    .lpf(420).gain(0.30)
+
+const dust = s("~ hh hh ~ ~ hh [hh hh] hh")
+    .hpf(6200).decay(0.032)
+    .pan(sine.range(0.15, 0.85).slow(3))
+    .room(0.4)
+    .gain(0.095)
+
+arrange(
+    [8, stack(pad, arp)],
+    [8, stack(pad, bass, arp, lead)],
+    [16, stack(pad, bass, arp, lead, pulse, dust)],
+    [8, stack(pad, lead.lpf(1600), dust)],
+    [8, stack(pad, arp)]
+)

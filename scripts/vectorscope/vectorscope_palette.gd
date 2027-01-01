@@ -86,4 +86,14 @@ static func get_builtins() -> Array[VectorscopePalette]:
 			Color(0.16, 0.46, 0.28, 0.24),
 			Color(0.74, 0.92, 0.80, 0.90)
 		),
+		create_palette(
+			"OVA Triad",
+			Color("050404ff"), # Warm void CRT black
+			Color("00ff88ff"), # Phosphor green
+			Color("ff384cff"), # Crimson laser red
+			Color("ffae1aff"), # Amber gold
+			Color("ffd27dff"), # Warm pale gold
+			Color("ff384c38"), # Subtle crimson CRT grid
+			Color("d9fff0eb")  # Mint-tinted phosphor text
+		),
 	]

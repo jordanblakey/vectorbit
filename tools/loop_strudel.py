@@ -109,8 +109,13 @@ def find_audio_start(samples: list[float], ch: int, sr: int) -> int:
         if p > peak_floor:
             peak_floor = p
 
+    # Digital headless captures start directly on audio with zero noise floor;
+    # avoid multiplying real opening music into an unreachable threshold.
+    if peak_floor >= 0.01:
+        return 0
+
     # Require signal well above noise floor (at least -45 dBFS) sustained across a short window
-    thresh = max(peak_floor * 6.0, 0.0056)
+    thresh = min(max(peak_floor * 6.0, 0.0056), 0.05)
     win = max(1, int(sr * 0.005))
     consec = 0
     for f in range(n_frames):

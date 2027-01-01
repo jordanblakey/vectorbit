@@ -57,8 +57,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if pk == KEY_F1 or pk == KEY_QUOTELEFT:
 			_set_open(not _is_open)
 			get_viewport().set_input_as_handled()
-		elif pk == KEY_TAB and _is_open:
-			call_deferred("_sync_from_world")
 	elif event is InputEventJoypadButton and event.pressed:
 		_last_joy_btn = "dev%d btn%d" % [event.device, event.button_index]
 		if _hotas_step >= 0 and _hotas_step < HOTAS_STEPS.size():
@@ -92,15 +90,17 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# Compact pure-vector toggle button in top-right corner
+	# Compact pure-vector toggle button in bottom-right corner above the FPS meter
 	_toggle_btn = Button.new()
 	_toggle_btn.text = "DEBUG (~)"
 	_toggle_btn.anchor_left = 1.0
 	_toggle_btn.anchor_right = 1.0
-	_toggle_btn.offset_left = -124
+	_toggle_btn.anchor_top = 1.0
+	_toggle_btn.anchor_bottom = 1.0
+	_toggle_btn.offset_left = -104
 	_toggle_btn.offset_right = -16
-	_toggle_btn.offset_top = 14
-	_toggle_btn.offset_bottom = 42
+	_toggle_btn.offset_top = -86
+	_toggle_btn.offset_bottom = -62
 	if mono_font:
 		_toggle_btn.add_theme_font_override("font", mono_font)
 	_toggle_btn.add_theme_font_size_override("font_size", 11)
@@ -109,7 +109,7 @@ func _build_ui() -> void:
 	_toggle_btn.pressed.connect(func() -> void: _set_open(not _is_open))
 	root.add_child(_toggle_btn)
 
-	# Right-docked scrollable panel (clears bottom-right FPS sparkline cleanly)
+	# Right-docked scrollable panel (clears bottom-right DEBUG button and FPS sparkline cleanly)
 	_panel = PanelContainer.new()
 	_panel.anchor_left = 1.0
 	_panel.anchor_right = 1.0
@@ -117,8 +117,8 @@ func _build_ui() -> void:
 	_panel.anchor_bottom = 1.0
 	_panel.offset_left = -316
 	_panel.offset_right = -16
-	_panel.offset_top = 50
-	_panel.offset_bottom = -82
+	_panel.offset_top = 14
+	_panel.offset_bottom = -92
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.05, 0.065, 0.085, 0.90)
@@ -425,7 +425,12 @@ func _sync_from_world() -> void:
 		return
 	_syncing = true
 
-	if _palette_option and _world.has_method("get_palette_index"):
+	if _palette_option and _world.has_method("get_palette_names"):
+		if _palette_option.item_count == 0:
+			var names: Array[String] = _world.get_palette_names()
+			for n in names:
+				_palette_option.add_item(n)
+	if _palette_option and _world.has_method("get_palette_index") and _palette_option.item_count > 0:
 		_palette_option.selected = _world.get_palette_index()
 
 	var pal: VectorscopePalette = _world.get_active_palette() if _world.has_method("get_active_palette") else null

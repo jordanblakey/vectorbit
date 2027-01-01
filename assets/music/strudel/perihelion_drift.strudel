@@ -1,0 +1,64 @@
+// VECTORBIT — Perihelion Drift (102 BPM, G Lydian, 48-bar loop)
+setcpm(102 / 4)
+
+const pad = note("<[g3,d4,a4,c#5] [e3,b3,f#4,d5] [d3,a3,e4,f#4] [c3,g3,d4,b4]>")
+    .s("sine")
+    .detune(rand.range(-7, 7))
+    .lpf(sine.range(540, 1180).slow(11))
+    .attack(0.95)
+    .decay(0.5)
+    .sustain(0.84)
+    .release(1.85)
+    .room(0.65)
+    .gain(0.22)
+
+const shimmer = note("<[d5 a5 c#6 g6] [b4 f#5 a5 e6] [a4 e5 g5 d6] [g4 d5 f#5 c6]>")
+    .s("sine")
+    .lpf(sine.range(1600, 3900).slow(9))
+    .attack(0.02)
+    .decay(0.24)
+    .sustain(0.04)
+    .release(0.42)
+    .delay(0.58).delaytime(0.25).delayfeedback(0.56)
+    .room(0.55)
+    .pan(sine.range(0.22, 0.78).slow(5))
+    .gain(0.16)
+
+const motif = note("<[d6 ~ c#6 ~ b5 ~ a5 ~] [b5 ~ ~ d6 ~ e6 ~ ~] [a5 ~ c#6 d6 ~ f#6 ~ ~] [d5 ~ ~ ~ a5 ~ ~ ~]>")
+    .s("triangle")
+    .lpf(2600)
+    .attack(0.02)
+    .decay(0.32)
+    .sustain(0.07)
+    .release(0.58)
+    .delay(0.56).delaytime(0.375).delayfeedback(0.54)
+    .room(0.88)
+    .pan(sine.range(0.28, 0.72).slow(7))
+    .gain(0.16)
+
+const bass = note("<g1 e1 d1 c1>")
+    .s("triangle")
+    .lpf(265)
+    .attack(0.2)
+    .decay(0.35)
+    .sustain(0.7)
+    .release(0.72)
+    .room(0.22)
+    .gain(0.35)
+
+const pulse = s("bd ~ ~ ~ bd ~ ~ ~")
+    .lpf(360).gain(0.26)
+
+const dust = s("~ hh ~ hh ~ ~ hh ~")
+    .hpf(6300).decay(0.04)
+    .pan(sine.range(0.2, 0.8).slow(4))
+    .room(0.46)
+    .gain(0.085)
+
+arrange(
+    [8, stack(pad, shimmer)],
+    [8, stack(pad, bass, shimmer, motif)],
+    [16, stack(pad, bass, shimmer, motif, pulse, dust)],
+    [8, stack(pad, motif.lpf(1450), dust)],
+    [8, stack(pad, shimmer)]
+)

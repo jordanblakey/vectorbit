@@ -65,6 +65,7 @@ var _jump_sfx_player: AudioStreamPlayer
 var _jump_sfx_fading: bool = false
 var _live_audio_player: AudioStreamPlayer
 var _live_audio_pb: AudioStreamGeneratorPlayback
+var _live_audio_buf: PackedVector2Array = PackedVector2Array()
 var _live_sr: float = 22050.0
 # Continuous procedural synth state (never loops, zero seam pops!)
 var _lfsr_thr: int = 0x15A3B
@@ -111,7 +112,8 @@ func _setup_jump_sfx() -> void:
 	# Single real-time procedural generator for thruster rumble + boost + RCS hiss + hyperspace drone
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = _live_sr
-	gen.buffer_length = 0.08
+	# WebGL needs a larger ring buffer so browser audio thread jitter / heavy hyperspace frames never underrun and pop
+	gen.buffer_length = 0.35 if OS.has_feature("web") else 0.12
 	_live_audio_player = AudioStreamPlayer.new()
 	_live_audio_player.name = "LiveShipAudio"
 	_live_audio_player.stream = gen
@@ -469,12 +471,18 @@ func _apply_waypoint_aim_assist(delta: float, stick_mag: float) -> void:
 	var pull := clampf((1.35 * stick_scale) * delta, 0.0, 1.0)
 	transform.basis = Basis(cur_quat.slerp(target_quat, pull)).orthonormalized()
 
+func _process(_delta: float) -> void:
+	# Keep the procedural audio ring buffer topped up every render frame (prevents WebGL underrun pops)
+	_pump_live_audio()
+
 func _pump_live_audio() -> void:
 	if _live_audio_pb == null:
 		return
 	var avail := _live_audio_pb.get_frames_available()
 	if avail <= 0:
 		return
+	if _live_audio_buf.size() != avail:
+		_live_audio_buf.resize(avail)
 	var muted := _sfx != null and _sfx.muted
 	var normal_mag := clampf(maxf(_forward_mag, _reverse_mag), 0.0, 1.0)
 	var boost_mag := _boost_strength
@@ -495,7 +503,7 @@ func _pump_live_audio() -> void:
 	var drone_d3 := lerpf(104.0, 120.0, warp_mag) * inv_sr
 	var smooth_k := 0.004 # Per-sample gain smoothing eliminates any zipper/step noise
 
-	for _i in avail:
+	for i in avail:
 		_thr_gain += (target_thr - _thr_gain) * smooth_k
 		_rcs_gain += (target_rcs - _rcs_gain) * smooth_k
 		_drone_gain += (target_drone - _drone_gain) * smooth_k
@@ -537,7 +545,8 @@ func _pump_live_audio() -> void:
 			out += d_osc * _drone_gain
 
 		var s := clampf(out, -0.95, 0.95)
-		_live_audio_pb.push_frame(Vector2(s, s))
+		_live_audio_buf[i] = Vector2(s, s)
+	_live_audio_pb.push_buffer(_live_audio_buf)
 
 func get_speed() -> float:
 	return velocity.length()
@@ -591,7 +600,11 @@ func get_camera_transform() -> Transform3D:
 
 ## Renders the flattened 4-sided pyramid ship and dynamic thruster plume via VectorscopeRenderer.
 func draw_vectorscope(r: VectorscopeRenderer, palette: VectorscopePalette, time_sec: float) -> void:
-	var xf := global_transform
+	# Render the ship in camera-relative coordinates so hull edges & the 0.32m nozzle ring
+	# keep full float precision even 500+ km from the origin (zero floating-point jitter!).
+	var rel_pos := global_position - r.get_camera_world_pos()
+	var saved_cam := r.push_camera_relative_space()
+	var xf := Transform3D(global_transform.basis, rel_pos)
 	var tip := xf * Vector3(0.0, 0.0, -2.1)
 	var top_ridge := xf * Vector3(0.0, 0.85, 1.1)
 	var bot_keel := xf * Vector3(0.0, -0.45, 1.1)
@@ -742,6 +755,8 @@ func draw_vectorscope(r: VectorscopeRenderer, palette: VectorscopePalette, time_
 			var n_r := _face_nozzle(l_tip, l_right, l_top, 0.22, 0.64, 0.14, l_center)
 			_draw_rcs_jet(r, xf, n_r["pos"], n_r["normal"], s_len, 0.085, rcs_col, Vector3(1.0, 0.0, 0.0))
 
+	r.pop_camera_relative_space(saved_cam)
+
 ## Computes an exact flush nozzle position and outward normal on triangle (a, b, c).
 func _face_nozzle(a: Vector3, b: Vector3, c: Vector3, wa: float, wb: float, wc: float, hull_center: Vector3) -> Dictionary:
 	var pos := a * wa + b * wb + c * wc
@@ -862,7 +877,7 @@ func _setup_input_map() -> void:
 	_ensure_key_action("boost", [KEY_SPACE])
 	_ensure_joy_axis("boost", JOY_AXIS_TRIGGER_RIGHT, 1.0)
 
-	_ensure_key_action("star_map", [KEY_G])
+	_ensure_key_action("star_map", [KEY_TAB])
 	_ensure_joy_button("star_map", JOY_BUTTON_BACK)
 
 	_ensure_key_action("pause", [KEY_P])

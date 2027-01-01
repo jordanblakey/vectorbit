@@ -94,6 +94,20 @@ func get_camera_world_pos() -> Vector3:
 	return _cam_xform.origin
 
 
+## Temporarily zeroes the camera origin so nearby geometry (like the ship & its 0.32m nozzle ring)
+## can be drawn in camera-relative coordinates with full 32-bit float precision at any distance!
+func push_camera_relative_space() -> Transform3D:
+	var saved := _cam_xform
+	_cam_xform = Transform3D(_cam_xform.basis, Vector3.ZERO)
+	_cam_inv_xform = _cam_xform.affine_inverse()
+	return saved
+
+
+func pop_camera_relative_space(saved: Transform3D) -> void:
+	_cam_xform = saved
+	_cam_inv_xform = _cam_xform.affine_inverse()
+
+
 ## Returns a signed facing value (>0 front-facing, <0 back-facing, normalized to -1..1).
 func face_facing_dot(face_center_world: Vector3, face_normal_world: Vector3) -> float:
 	var n := face_normal_world.normalized()

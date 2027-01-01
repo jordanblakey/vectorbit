@@ -3,7 +3,7 @@ extends Node3D
 ##   - Renders ship, waypoint rings, geometric landmarks, reference grid, and stars
 ##     via VectorscopeRenderer + vectorscope_beam.gdshader.
 ##   - Applies the CRT post-process overlay (bloom lift, aberration, scanlines, grain).
-##   - Press Tab to live-cycle through all 4 studio palettes.
+##   - Press Tab for Star Map; switch studio palettes in the Debug (~) panel.
 
 @export var star_count: int = 2000
 @export var star_radius: float = 220.0
@@ -82,6 +82,8 @@ var _bgm_muted: bool = false
 var _bgm_repeat: bool = false
 var _sfx_muted: bool = false
 var _bgm_track_idx: int = 0
+var _bgm_likes: Dictionary = {}
+const MUSIC_LIKES_PATH := "user://music_likes.cfg"
 var _sfx: VectorSFX
 const BGM_TRACKS := [
 	{"name": "CRT DRIFT", "path": "res://assets/music/crt_drift.ogg"},
@@ -94,6 +96,11 @@ const BGM_TRACKS := [
 	{"name": "APOGEE GLASS", "path": "res://assets/music/apogee_glass.ogg"},
 	{"name": "DEEP TELEMETRY", "path": "res://assets/music/deep_telemetry.ogg"},
 	{"name": "HYPERSPACE RUN", "path": "res://assets/music/hyperspace_run.ogg"},
+	{"name": "KEPLER NOCTURNE", "path": "res://assets/music/kepler_nocturne.ogg"},
+	{"name": "EVENT HORIZON", "path": "res://assets/music/event_horizon.ogg"},
+	{"name": "PERIHELION DRIFT", "path": "res://assets/music/perihelion_drift.ogg"},
+	{"name": "SUBSPACE RELAY", "path": "res://assets/music/subspace_relay.ogg"},
+	{"name": "ZENITH ECHO", "path": "res://assets/music/zenith_echo.ogg"},
 ]
 
 func _show_vector_banner(text: String, duration: float = 2.8, clear_queue: bool = true) -> void:
@@ -169,7 +176,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 		elif event is InputEventKey and event.pressed and not event.echo:
 			var mpk: Key = event.physical_keycode
-			if mpk == KEY_G or mpk == KEY_ESCAPE:
+			if mpk == KEY_TAB or mpk == KEY_ESCAPE:
 				_toggle_star_map()
 				get_viewport().set_input_as_handled()
 				return
@@ -225,13 +232,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var pk: Key = event.physical_keycode
-		if pk == KEY_TAB:
-			_palette_idx = (_palette_idx + 1) % _palettes.size()
-			_active_palette = _palettes[_palette_idx]
-			_apply_palette()
-			if _sfx:
-				_sfx.play("palette_cycle", -11.0)
-		elif pk == KEY_R:
+		if pk == KEY_R:
 			if _is_paused:
 				_set_paused(false)
 			reset_course()
@@ -331,6 +332,8 @@ func _setup_bgm() -> void:
 	_bgm_fade_player.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_bgm_fade_player)
 
+	_bgm_track_idx = 0
+	_load_music_likes()
 	_play_track(_bgm_track_idx, false, false)
 
 func _play_track(idx: int, announce: bool = true, crossfade: bool = true) -> void:
@@ -393,6 +396,71 @@ func _update_bgm_crossfade(delta: float) -> void:
 
 func _next_track(announce: bool = true) -> void:
 	_play_track(_bgm_track_idx + 1, announce)
+
+func next_track(announce: bool = false) -> void:
+	_play_track(_bgm_track_idx + 1, announce)
+
+func prev_track(announce: bool = false) -> void:
+	_play_track(_bgm_track_idx - 1, announce)
+
+func get_current_track_label() -> String:
+	if BGM_TRACKS.is_empty():
+		return "--"
+	return "%02d" % (posmod(_bgm_track_idx, BGM_TRACKS.size()) + 1)
+
+func get_current_track_name() -> String:
+	if BGM_TRACKS.is_empty():
+		return ""
+	return String(BGM_TRACKS[posmod(_bgm_track_idx, BGM_TRACKS.size())]["name"])
+
+func get_current_track_time_label() -> String:
+	if not _bgm_player or not _bgm_player.stream:
+		return "00:00"
+	var pos_s := maxi(0, int(_bgm_player.get_playback_position()))
+	return "%02d:%02d" % [pos_s / 60, pos_s % 60]
+
+func seek_current_track(delta_sec: float) -> void:
+	if not _bgm_player or not _bgm_player.stream:
+		return
+	var len_s := _bgm_player.stream.get_length()
+	if len_s <= 0.1:
+		return
+	var target := clampf(_bgm_player.get_playback_position() + delta_sec, 0.0, maxf(0.0, len_s - 0.1))
+	_bgm_player.seek(target)
+
+func _load_music_likes() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(MUSIC_LIKES_PATH) != OK or not cfg.has_section("likes"):
+		return
+	for k in cfg.get_section_keys("likes"):
+		if bool(cfg.get_value("likes", k, false)):
+			_bgm_likes[k] = true
+
+func _save_music_likes() -> void:
+	var cfg := ConfigFile.new()
+	for k in _bgm_likes.keys():
+		if bool(_bgm_likes[k]):
+			cfg.set_value("likes", str(k), true)
+	cfg.save(MUSIC_LIKES_PATH)
+
+func is_current_track_liked() -> bool:
+	if BGM_TRACKS.is_empty():
+		return false
+	var name_key := String(BGM_TRACKS[posmod(_bgm_track_idx, BGM_TRACKS.size())]["name"])
+	return bool(_bgm_likes.get(name_key, false))
+
+func toggle_current_track_like() -> bool:
+	if BGM_TRACKS.is_empty():
+		return false
+	var name_key := String(BGM_TRACKS[posmod(_bgm_track_idx, BGM_TRACKS.size())]["name"])
+	var next_liked := not bool(_bgm_likes.get(name_key, false))
+	if next_liked:
+		_bgm_likes[name_key] = true
+	else:
+		_bgm_likes.erase(name_key)
+	_save_music_likes()
+	print("[Vectorbit] Track '%s' %s (likes: %d)" % [name_key, "LIKED" if next_liked else "unliked", _bgm_likes.size()])
+	return next_liked
 
 func _toggle_mute() -> void:
 	var any_on := (not _bgm_muted) or (not _sfx_muted)
@@ -797,15 +865,24 @@ func _process(delta: float) -> void:
 
 const FAR_CLUSTER_OFFSET := Vector3(0.0, 0.0, -50000.0)
 
+var _drawn_beacon_labels: Array[Vector2] = []
+
 func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg: float, scale_factor: float) -> void:
+	_drawn_beacon_labels.clear()
 	var wp := StarMap.get_active_waypoint()
-	if not wp.is_empty():
+	var has_wp := not wp.is_empty()
+	var wp_pos: Vector3 = wp["world_pos"] if has_wp else Vector3.ZERO
+	if has_wp:
 		var wp_col := _active_palette.accent if String(wp["role"]) == "accent" else _active_palette.quaternary
-		_draw_beacon_indicator(wp["world_pos"], wp_col, vp_size, cam_xform, fov_deg, scale_factor, 1000.0)
+		var wp_name := String(wp.get("name", "")).to_upper()
+		_draw_beacon_indicator(wp_pos, wp_col, vp_size, cam_xform, fov_deg, scale_factor, 1000.0, wp_name)
 	if _next_gate_idx < _gates.size():
-		_draw_beacon_indicator(_gates[_next_gate_idx]["pos"], _active_palette.quaternary, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
-	# Also mark the 50 km test cluster so you can dial in headings across deep space
-	_draw_beacon_indicator(FAR_CLUSTER_OFFSET, _active_palette.accent, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
+		var gate_pos: Vector3 = _gates[_next_gate_idx]["pos"]
+		if not has_wp or wp_pos.distance_to(gate_pos) > 500.0:
+			_draw_beacon_indicator(gate_pos, _active_palette.quaternary, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
+	# Also mark the 50 km test cluster so you can dial in headings across deep space (skip if already marked)
+	if not has_wp or wp_pos.distance_to(FAR_CLUSTER_OFFSET) > 1500.0:
+		_draw_beacon_indicator(FAR_CLUSTER_OFFSET, _active_palette.accent, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
 
 func _draw_beacon_indicator(
 	target_pos: Vector3,
@@ -814,7 +891,8 @@ func _draw_beacon_indicator(
 	cam_xform: Transform3D,
 	fov_deg: float,
 	scale_factor: float,
-	on_screen_dist_threshold: float = 10000.0
+	on_screen_dist_threshold: float = 10000.0,
+	label_name: String = ""
 ) -> void:
 	var dist := _ship.global_position.distance_to(target_pos)
 	var cam_local: Vector3 = cam_xform.affine_inverse() * target_pos
@@ -853,10 +931,15 @@ func _draw_beacon_indicator(
 
 		var os_lbl_col := _active_palette.text
 		os_lbl_col.a = 0.88 * pulse
+		var lbl_pos := os_tip + Vector2(0.0, -22.0 * scale_factor)
+		for prev_pt in _drawn_beacon_labels:
+			if absf(lbl_pos.x - prev_pt.x) < 68.0 * scale_factor and absf(lbl_pos.y - prev_pt.y) < 16.0 * scale_factor:
+				lbl_pos.y = prev_pt.y - 16.0 * scale_factor
+		_drawn_beacon_labels.append(lbl_pos)
 		VectorscopeFont.draw_text_centered(
 			_renderer,
 			dist_text,
-			os_tip + Vector2(0.0, -22.0 * scale_factor),
+			lbl_pos,
 			11.0 * scale_factor,
 			0.62,
 			0.22,
@@ -865,6 +948,20 @@ func _draw_beacon_indicator(
 			1.0,
 			0.0
 		)
+		if label_name != "":
+			var name_col := Color(_active_palette.accent.r, _active_palette.accent.g, _active_palette.accent.b, 0.9 * pulse)
+			VectorscopeFont.draw_text_centered(
+				_renderer,
+				label_name,
+				lbl_pos + Vector2(0.0, -14.0 * scale_factor),
+				8.0 * scale_factor,
+				0.62,
+				0.22,
+				name_col,
+				0.62,
+				1.0,
+				0.0
+			)
 		return
 
 	if dir_2d.length_squared() < 0.001:
@@ -1440,16 +1537,18 @@ func _draw_starfield(cam_xform: Transform3D) -> void:
 		fov = cam.fov
 	var focal_px := (vp_size.y * 0.5) / maxf(tan(deg_to_rad(fov * 0.5)), 0.001)
 	var trail_count := _cam_basis_history.size()
-	# Naturally fade in astrophotography star trails when holding a sustained roll (~0.35s+)
+	# Naturally fade in astrophotography star trails during a deliberate sustained roll (~0.95s+),
+	# and retract them quickly when coming out of a spin so recovery feels grounded.
 	if not _is_paused and streak <= 0.005:
+		var dt := clampf(get_process_delta_time(), 0.0, 0.1)
 		var r_vel := absf(float(_ship.get("_roll_velocity"))) if _ship else 0.0
 		if r_vel > 0.85:
-			_roll_hold_time += 1.0 / 60.0
-			if _roll_hold_time > 0.35:
-				_roll_trail_blend = minf(1.0, _roll_trail_blend + 1.0 / 45.0)
+			_roll_hold_time += dt
+			if _roll_hold_time > 0.95:
+				_roll_trail_blend = minf(1.0, _roll_trail_blend + dt / 1.5)
 		else:
 			_roll_hold_time = 0.0
-			_roll_trail_blend = maxf(0.0, _roll_trail_blend - 1.0 / 35.0)
+			_roll_trail_blend = maxf(0.0, _roll_trail_blend - dt / 0.16)
 	elif streak > 0.005:
 		_roll_hold_time = 0.0
 		_roll_trail_blend = 0.0

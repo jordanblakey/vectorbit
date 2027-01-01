@@ -107,7 +107,7 @@ const DEFAULT_KEYBOARD := {
 	"boost": {"t": "k", "code": KEY_SPACE},
 	"brake": {"t": "k", "code": KEY_SHIFT},
 	"jump": {"t": "k", "code": KEY_V},
-	"star_map": {"t": "k", "code": KEY_G},
+	"star_map": {"t": "k", "code": KEY_TAB},
 	"pause": {"t": "k", "code": KEY_P},
 }
 

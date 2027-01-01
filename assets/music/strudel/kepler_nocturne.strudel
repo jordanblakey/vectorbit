@@ -1,0 +1,64 @@
+// VECTORBIT — Kepler Nocturne (88 BPM, D Dorian, 48-bar loop)
+setcpm(88 / 4)
+
+const pad = note("<[d3,a3,c4,f4] [g2,d3,b3,e4] [f2,c3,a3,e4] [a2,e3,c4,g4]>")
+    .s("sine")
+    .detune(rand.range(-6, 6))
+    .lpf(sine.range(420, 860).slow(16))
+    .attack(1.4)
+    .decay(0.6)
+    .sustain(0.86)
+    .release(2.4)
+    .room(0.65)
+    .gain(0.24)
+
+const chime = note("<[a5 ~ ~ e5 ~ d5 ~ ~] [~ ~ g5 ~ ~ f5 ~ ~] [c5 ~ ~ g5 ~ ~ a5 ~] [~ ~ e5 ~ ~ c5 ~ ~]>")
+    .s("sine")
+    .lpf(sine.range(1200, 2400).slow(12))
+    .attack(0.02)
+    .decay(0.35)
+    .sustain(0.04)
+    .release(0.75)
+    .delay(0.64).delaytime(0.5).delayfeedback(0.62)
+    .room(0.55)
+    .pan(sine.range(0.2, 0.8).slow(11))
+    .gain(0.16)
+
+const swell = note("<[d4 a4 c5 e5] [g3 d4 f4 b4] [f3 c4 e4 a4] [a3 e4 g4 c5]>")
+    .s("triangle")
+    .lpf(1650)
+    .attack(0.25)
+    .decay(0.35)
+    .sustain(0.25)
+    .release(0.9)
+    .delay(0.52).delaytime(0.375).delayfeedback(0.5)
+    .room(0.88)
+    .pan(sine.range(0.28, 0.72).slow(8))
+    .gain(0.14)
+
+const bass = note("<d1 g1 f1 a1>")
+    .s("triangle")
+    .lpf(220)
+    .attack(0.3)
+    .decay(0.45)
+    .sustain(0.75)
+    .release(0.95)
+    .room(0.24)
+    .gain(0.36)
+
+const pulse = s("bd ~ ~ ~ ~ ~ ~ bd")
+    .lpf(340).gain(0.24)
+
+const dust = s("~ ~ hh ~ ~ ~ hh ~")
+    .hpf(6800).decay(0.042)
+    .pan(sine.range(0.25, 0.75).slow(6))
+    .room(0.55)
+    .gain(0.075)
+
+arrange(
+    [8, stack(pad, swell)],
+    [8, stack(pad, bass, swell, chime)],
+    [16, stack(pad, bass, swell, chime, pulse, dust)],
+    [8, stack(pad, chime.lpf(1200), dust)],
+    [8, stack(pad, swell)]
+)

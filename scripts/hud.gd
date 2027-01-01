@@ -7,9 +7,17 @@ extends CanvasLayer
 var _ship: Node3D
 var _world: Node
 var _stats_label: Label
-var _controls_label: Label
-var _hint_label: Label
 var _banner_label: Label
+var _music_player_panel: PanelContainer
+var _music_lcd_lbl: Label
+var _music_name_lbl: Label
+var _music_play_btn: Button
+var _music_like_btn: Button
+var _music_seek_dir: int = 0
+var _music_seek_hold: float = 0.0
+var _music_seek_scrubbed: bool = false
+const MUSIC_SEEK_HOLD_THRESHOLD: float = 0.30
+const MUSIC_SEEK_RATE: float = 12.0
 var _banner_timer: float = 0.0
 var _banner_duration: float = 2.4
 var _pause_menu: VBoxContainer
@@ -69,32 +77,6 @@ func _ready() -> void:
 	_stats_label.add_theme_font_size_override("font_size", 14)
 	top_left.add_child(_stats_label)
 
-	_controls_label = Label.new()
-	if mono_font:
-		_controls_label.add_theme_font_override("font", mono_font)
-	_controls_label.add_theme_font_size_override("font_size", 12)
-	_controls_label.text = "\n".join([
-		"GAMEPAD (6DOF)",
-		"  RT / LT: BOOST / BRAKE | LB / RB: ROLL",
-		"  L-STICK: THRUST / STRAFE | R-STICK: PITCH / YAW",
-		"  Y / B: UP / DOWN | L3: JUMP | START: PAUSE",
-		"",
-		"KEYBOARD + MOUSE",
-		"  WASD: THRUST / STRAFE | E/Q: UP/DOWN | Z/C: ROLL",
-		"  ARROWS OR MOUSE: PITCH / YAW | SPACE: BOOST | SHIFT: BRAKE | V: JUMP",
-		"  P: PAUSE | G: STAR MAP | M: MUTE | N: NEXT TRACK | R: RESET",
-	])
-	top_left.add_child(_controls_label)
-
-	_hint_label = Label.new()
-	if mono_font:
-		_hint_label.add_theme_font_override("font", mono_font)
-	_hint_label.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_hint_label.size_flags_vertical = Control.SIZE_SHRINK_END
-	_hint_label.add_theme_font_size_override("font_size", 12)
-	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_child(_hint_label)
-
 	# Centered transient prompt banner ("FLY THROUGH GATES", "GATES RESET")
 	_banner_label = Label.new()
 	_banner_label.add_theme_font_override("font", banner_font)
@@ -120,6 +102,125 @@ func _ready() -> void:
 	_pause_menu.visible = false
 	add_child(_pause_menu)
 
+	# Compact Discman-style music player in the top-right corner of the pause menu
+	_music_player_panel = PanelContainer.new()
+	_music_player_panel.anchor_left = 1.0
+	_music_player_panel.anchor_right = 1.0
+	_music_player_panel.anchor_top = 0.0
+	_music_player_panel.anchor_bottom = 0.0
+	_music_player_panel.offset_left = -224
+	_music_player_panel.offset_right = -18
+	_music_player_panel.offset_top = 14
+	_music_player_panel.offset_bottom = 92
+	var mp_style := StyleBoxFlat.new()
+	mp_style.bg_color = Color(0.03, 0.045, 0.06, 0.72)
+	mp_style.border_color = Color(0.0, 0.79, 0.59, 0.55)
+	mp_style.set_border_width_all(1)
+	mp_style.set_content_margin_all(7)
+	_music_player_panel.add_theme_stylebox_override("panel", mp_style)
+	_music_player_panel.visible = false
+	add_child(_music_player_panel)
+
+	var mp_vbox := VBoxContainer.new()
+	mp_vbox.add_theme_constant_override("separation", 5)
+	_music_player_panel.add_child(mp_vbox)
+
+	_music_lcd_lbl = Label.new()
+	if mono_font:
+		_music_lcd_lbl.add_theme_font_override("font", mono_font)
+	_music_lcd_lbl.add_theme_font_size_override("font_size", 16)
+	_music_lcd_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_music_lcd_lbl.text = "01  00:00"
+	mp_vbox.add_child(_music_lcd_lbl)
+
+	_music_name_lbl = Label.new()
+	if mono_font:
+		_music_name_lbl.add_theme_font_override("font", mono_font)
+	_music_name_lbl.add_theme_font_size_override("font_size", 10)
+	_music_name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_music_name_lbl.clip_text = true
+	_music_name_lbl.text = ""
+	mp_vbox.add_child(_music_name_lbl)
+
+	var mp_row := HBoxContainer.new()
+	mp_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	mp_row.add_theme_constant_override("separation", 6)
+	mp_vbox.add_child(mp_row)
+
+	var prev_btn := _make_vector_button("<<", mono_font)
+	prev_btn.custom_minimum_size = Vector2(38, 22)
+	prev_btn.add_theme_font_size_override("font_size", 10)
+	prev_btn.tooltip_text = "Tap: prev track | Hold: rewind"
+	prev_btn.button_down.connect(func() -> void:
+		_music_seek_dir = -1
+		_music_seek_hold = 0.0
+		_music_seek_scrubbed = false
+	)
+	prev_btn.button_up.connect(func() -> void:
+		var did_scrub := _music_seek_scrubbed
+		_music_seek_dir = 0
+		_music_seek_hold = 0.0
+		_music_seek_scrubbed = false
+		if not did_scrub:
+			_play_ui_sfx("ui_click")
+			if _world and _world.has_method("prev_track"):
+				_world.prev_track(false)
+	)
+	mp_row.add_child(prev_btn)
+
+	_music_play_btn = _make_vector_button("||", mono_font)
+	_music_play_btn.custom_minimum_size = Vector2(44, 22)
+	_music_play_btn.add_theme_font_size_override("font_size", 10)
+	_music_play_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		if _world and _world.has_method("set_music_enabled"):
+			_world.set_music_enabled(not _world.is_music_enabled())
+	)
+	mp_row.add_child(_music_play_btn)
+
+	var next_btn := _make_vector_button(">>", mono_font)
+	next_btn.custom_minimum_size = Vector2(36, 22)
+	next_btn.add_theme_font_size_override("font_size", 10)
+	next_btn.tooltip_text = "Tap: next track | Hold: fast-forward"
+	next_btn.button_down.connect(func() -> void:
+		_music_seek_dir = 1
+		_music_seek_hold = 0.0
+		_music_seek_scrubbed = false
+	)
+	next_btn.button_up.connect(func() -> void:
+		var did_scrub := _music_seek_scrubbed
+		_music_seek_dir = 0
+		_music_seek_hold = 0.0
+		_music_seek_scrubbed = false
+		if not did_scrub:
+			_play_ui_sfx("ui_click")
+			if _world and _world.has_method("next_track"):
+				_world.next_track(false)
+	)
+	mp_row.add_child(next_btn)
+
+	_music_like_btn = _make_vector_button("*", mono_font)
+	_music_like_btn.custom_minimum_size = Vector2(28, 22)
+	_music_like_btn.add_theme_font_size_override("font_size", 13)
+	_music_like_btn.tooltip_text = "Star / like current track"
+	_music_like_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		if _world and _world.has_method("toggle_current_track_like"):
+			_world.toggle_current_track_like()
+	)
+	mp_row.add_child(_music_like_btn)
+
+	_repeat_btn = _make_vector_button("R", mono_font)
+	_repeat_btn.custom_minimum_size = Vector2(28, 22)
+	_repeat_btn.add_theme_font_size_override("font_size", 10)
+	_repeat_btn.tooltip_text = "Repeat current track"
+	_repeat_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		if _world and _world.has_method("set_repeat_track"):
+			_world.set_repeat_track(not _world.is_repeat_track())
+	)
+	mp_row.add_child(_repeat_btn)
+
 	_pause_main_box = VBoxContainer.new()
 	_pause_main_box.add_theme_constant_override("separation", 10)
 	_pause_menu.add_child(_pause_main_box)
@@ -130,6 +231,14 @@ func _ready() -> void:
 		_set_pause_view(1)
 	)
 	_pause_main_box.add_child(_settings_btn)
+
+	_controls_btn = _make_vector_button("CONTROLS", mono_font)
+	_controls_btn.pressed.connect(func() -> void:
+		_play_ui_sfx("ui_click")
+		_refresh_controls_list()
+		_set_pause_view(2)
+	)
+	_pause_main_box.add_child(_controls_btn)
 
 	_pause_settings_box = VBoxContainer.new()
 	_pause_settings_box.add_theme_constant_override("separation", 10)
@@ -153,22 +262,6 @@ func _ready() -> void:
 				_play_ui_sfx("ui_click")
 	)
 	_pause_settings_box.add_child(_sfx_btn)
-
-	_repeat_btn = _make_vector_button("REPEAT: OFF", mono_font)
-	_repeat_btn.pressed.connect(func() -> void:
-		_play_ui_sfx("ui_click")
-		if _world and _world.has_method("set_repeat_track"):
-			_world.set_repeat_track(not _world.is_repeat_track())
-	)
-	_pause_settings_box.add_child(_repeat_btn)
-
-	_controls_btn = _make_vector_button("CONTROLS", mono_font)
-	_controls_btn.pressed.connect(func() -> void:
-		_play_ui_sfx("ui_click")
-		_refresh_controls_list()
-		_set_pause_view(2)
-	)
-	_pause_settings_box.add_child(_controls_btn)
 
 	_back_btn = _make_vector_button("BACK", mono_font)
 	_back_btn.pressed.connect(func() -> void:
@@ -249,7 +342,7 @@ func _ready() -> void:
 	ctrl_back.pressed.connect(func() -> void:
 		_play_ui_sfx("ui_back")
 		_rebind_action = StringName("")
-		_set_pause_view(1)
+		_set_pause_view(0)
 	)
 	ctrl_footer.add_child(ctrl_back)
 
@@ -359,7 +452,7 @@ func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		if _pause_view == 2:
 			_play_ui_sfx("ui_back")
-			_set_pause_view(1)
+			_set_pause_view(0)
 		elif _pause_view == 1:
 			_play_ui_sfx("ui_back")
 			_set_pause_view(0)
@@ -423,8 +516,10 @@ func _process(delta: float) -> void:
 	if _world and _world.has_method("get_palette_primary_color"):
 		txt_col = _world.get_palette_text_color()
 		_stats_label.add_theme_color_override("font_color", Color(txt_col.r, txt_col.g, txt_col.b, 0.92))
-		_controls_label.add_theme_color_override("font_color", Color(txt_col.r, txt_col.g, txt_col.b, 0.65))
-		_hint_label.add_theme_color_override("font_color", Color(txt_col.r, txt_col.g, txt_col.b, 0.55))
+		if _music_lcd_lbl:
+			_music_lcd_lbl.add_theme_color_override("font_color", Color(txt_col.r, txt_col.g, txt_col.b, 0.92))
+		if _music_name_lbl:
+			_music_name_lbl.add_theme_color_override("font_color", Color(txt_col.r, txt_col.g, txt_col.b, 0.6))
 
 	if _banner_label and _banner_timer > 0.0:
 		_banner_timer = maxf(0.0, _banner_timer - delta)
@@ -474,9 +569,33 @@ func _process(delta: float) -> void:
 	if not paused:
 		_pause_view = 0
 		_rebind_action = StringName("")
+		_music_seek_dir = 0
+		_music_seek_hold = 0.0
+		_music_seek_scrubbed = false
+	if _music_player_panel:
+		_music_player_panel.visible = paused
 	if _pause_menu:
 		_pause_menu.visible = paused
 		if paused:
+			if _music_seek_dir != 0:
+				_music_seek_hold += delta
+				if _music_seek_hold >= MUSIC_SEEK_HOLD_THRESHOLD:
+					_music_seek_scrubbed = true
+					if _world and _world.has_method("seek_current_track"):
+						_world.seek_current_track(float(_music_seek_dir) * MUSIC_SEEK_RATE * delta)
+			if _music_lcd_lbl and _world and _world.has_method("get_current_track_label") and _world.has_method("get_current_track_time_label"):
+				_music_lcd_lbl.text = "%s  %s" % [_world.get_current_track_label(), _world.get_current_track_time_label()]
+			if _music_name_lbl and _world and _world.has_method("get_current_track_name"):
+				_music_name_lbl.text = _world.get_current_track_name()
+			if _music_play_btn and _world and _world.has_method("is_music_enabled"):
+				_music_play_btn.text = "||" if _world.is_music_enabled() else ">"
+			if _music_like_btn and _world and _world.has_method("is_current_track_liked"):
+				var liked: bool = _world.is_current_track_liked()
+				_music_like_btn.add_theme_color_override(
+					"font_color",
+					Color(1.0, 0.78, 0.25, 1.0) if liked else Color(0.7, 0.85, 0.85, 0.35)
+				)
+				_music_like_btn.text = "*"
 			if not _was_paused:
 				_set_pause_view(0)
 			if _rebind_action != StringName(""):
@@ -500,10 +619,10 @@ func _process(delta: float) -> void:
 			if _sfx_btn and _world.has_method("is_sfx_enabled"):
 				_sfx_btn.text = "SFX: ON" if _world.is_sfx_enabled() else "SFX: OFF"
 			if _repeat_btn and _world.has_method("is_repeat_track"):
-				_repeat_btn.text = "REPEAT: ON" if _world.is_repeat_track() else "REPEAT: OFF"
+				var rpt_on: bool = _world.is_repeat_track()
+				_repeat_btn.text = "R"
+				_repeat_btn.add_theme_color_override(
+					"font_color",
+					Color(0.35, 1.0, 0.72, 1.0) if rpt_on else Color(0.7, 0.85, 0.85, 0.35)
+				)
 	_was_paused = paused
-
-	if _ship.has_method("is_mouse_captured") and _ship.is_mouse_captured():
-		_hint_label.text = "MOUSE LOOK ACTIVE - ESC TO RELEASE"
-	else:
-		_hint_label.text = "CLICK TO CAPTURE MOUSE LOOK"

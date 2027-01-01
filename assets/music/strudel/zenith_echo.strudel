@@ -1,0 +1,64 @@
+// VECTORBIT — Zenith Echo (112 BPM, A Mixolydian, 48-bar loop)
+setcpm(112 / 4)
+
+const pad = note("<[a3,e4,g4,c#5] [g3,d4,f#4,b4] [f#3,c#4,e4,a4] [e3,b3,d4,g4]>")
+    .s("sine")
+    .detune(rand.range(-6, 6))
+    .lpf(sine.range(580, 1260).slow(9))
+    .attack(0.78)
+    .decay(0.42)
+    .sustain(0.82)
+    .release(1.6)
+    .room(0.62)
+    .gain(0.21)
+
+const ripple = note("<[a4 c#5 e5 g5] [g4 b4 d5 f#5] [f#4 a4 c#5 e5] [e4 g4 b4 d5]>")
+    .s("triangle")
+    .lpf(sine.range(1500, 3500).slow(7))
+    .attack(0.014)
+    .decay(0.18)
+    .sustain(0.03)
+    .release(0.28)
+    .delay(0.54).delaytime(0.25).delayfeedback(0.52)
+    .room(0.55)
+    .pan(sine.range(0.24, 0.76).slow(5))
+    .gain(0.16)
+
+const motif = note("<[e6 ~ ~ c#6 ~ b5 ~ ~] [d6 ~ ~ b5 ~ a5 ~ ~] [c#6 ~ e6 ~ a5 ~ ~ ~] [b5 ~ ~ g5 ~ e5 ~ ~]>")
+    .s("sine")
+    .lpf(2950)
+    .attack(0.018)
+    .decay(0.3)
+    .sustain(0.06)
+    .release(0.5)
+    .delay(0.58).delaytime(0.375).delayfeedback(0.55)
+    .room(0.6)
+    .pan(sine.range(0.3, 0.7).slow(6))
+    .gain(0.17)
+
+const bass = note("<a1 g1 f#1 e1>")
+    .s("triangle")
+    .lpf(295)
+    .attack(0.14)
+    .decay(0.3)
+    .sustain(0.66)
+    .release(0.6)
+    .room(0.2)
+    .gain(0.34)
+
+const pulse = s("bd ~ ~ ~ bd ~ ~ ~")
+    .lpf(380).gain(0.27)
+
+const dust = s("~ hh ~ hh ~ hh ~ [hh hh]")
+    .hpf(6100).decay(0.036)
+    .pan(sine.range(0.2, 0.8).slow(4))
+    .room(0.42)
+    .gain(0.09)
+
+arrange(
+    [8, stack(pad, ripple)],
+    [8, stack(pad, bass, ripple, motif)],
+    [16, stack(pad, bass, ripple, motif, pulse, dust)],
+    [8, stack(pad, motif.lpf(1550), dust)],
+    [8, stack(pad, ripple)]
+)
