@@ -67,6 +67,14 @@ static func get_node_world_pos(star_name: String, sector2_world_pos: Vector3) ->
 static func clear_waypoint() -> void:
 	_active_waypoint_idx = -1
 
+static func set_waypoint_by_name(node_name: String) -> bool:
+	var target := node_name.to_upper()
+	for i in range(_nodes.size()):
+		if String(_nodes[i].get("name", "")).to_upper() == target:
+			_active_waypoint_idx = i
+			return true
+	return false
+
 
 static func cycle_selection(dir: int) -> void:
 	if _nodes.is_empty():
@@ -222,7 +230,7 @@ static func draw(
 		r.add_segment_2d(sp_you + Vector2(dr_y, 0), sp_you + Vector2(0, dr_y), palette.text, 0.9)
 		r.add_segment_2d(sp_you + Vector2(0, dr_y), sp_you + Vector2(-dr_y, 0), palette.text, 0.9)
 		r.add_segment_2d(sp_you + Vector2(-dr_y, 0), sp_you + Vector2(0, -dr_y), palette.text, 0.9)
-		VectorscopeFont.draw_text_centered(r, "YOU", sp_you + Vector2(0.0, -19.0 * scale_factor), 9.0 * scale_factor, 0.62, 0.2, palette.text, 0.78, 1.0, 0.0)
+		VectorscopeFont.draw_text_centered(r, "YOU", sp_you + Vector2(0.0, 22.0 * scale_factor), 9.0 * scale_factor, 0.62, 0.2, palette.text, 0.78, 1.0, 0.0)
 
 	# 6. Marching dashed route from YOU -> active waypoint (or default Sector 1 -> Sector 2)
 	var route_a := ship_km if _active_waypoint_idx >= 0 else Vector3.ZERO

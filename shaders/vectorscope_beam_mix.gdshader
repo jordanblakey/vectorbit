@@ -90,7 +90,7 @@ void vertex() {
 		vec2 tangent = (seg_len_px > 0.001) ? (dir_px / seg_len_px) : vec2(1.0, 0.0);
 		vec2 normal_px = vec2(-tangent.y, tangent.x);
 
-		// Perspective width scaling matching VectorscopeRenderer (icosahedron width_mult = 0.85)
+		// Perspective width scaling matching VectorscopeRenderer
 		float cam_dist = max(-vp_this.z, 6.0);
 		float width_mult = 1.25;
 
@@ -114,8 +114,9 @@ void vertex() {
 		float vis = smoothstep(-0.06, 0.14, ndv);
 		width_mult *= mix(0.82, 1.0, vis);
 
-		// Apply generous minimum phosphor width floor so blend_mix beams never turn sub-pixel thin
-		float min_half_w = 2.6 * max(res_scale, 0.25);
+		// Distance-aware width floor: sleek & continuous up close, slightly thinner at ~2 km
+		float far_thin = mix(1.0, 0.72, smoothstep(500.0, 2600.0, cam_dist));
+		float min_half_w = 1.75 * far_thin * max(res_scale, 0.25);
 		float raw_half_w = base_line_width * width_mult * clamp(28.0 / cam_dist, 0.85, 2.4) * max(res_scale, 0.25);
 		float half_w = max(raw_half_w, min_half_w);
 
@@ -169,18 +170,16 @@ void fragment() {
 	float input_luma = dot(base_col, vec3(0.2126, 0.7152, 0.0722));
 	float brightness_scale = mix(0.22, 1.0, pow(clamp(input_val, 0.0, 1.0), 0.9));
 
-	// Suppress white hot-core lift on tiny overlapping distant shapes so they stay pure saturated color
-	float hot_gate = smoothstep(0.32, 0.98, input_luma * 0.55 + input_val * 0.45) * mix(0.25, 1.0, v_vis) * smoothstep(0.15, 0.85, v_px_atten);
+	// Match vectorscope_beam.gdshader hot_gate exactly (no seg_len_px dip on short curved sub-segments!)
+	float hot_gate = smoothstep(0.32, 0.98, input_luma * 0.55 + input_val * 0.45) * mix(0.25, 1.0, v_vis);
 	vec3 hot_core = mix(base_col, vec3(1.0, 0.98, 1.0), hot_core_mix * hot_gate * 0.65);
 	vec3 beam_rgb = mix(base_col, hot_core, clamp(core * 0.85, 0.0, 1.0));
 
-	// With blend_mix + hardware depth test, front beams cleanly occlude back beams with zero
-	// additive intersection hotspots or vertex flare. Avoid double-multiplying v_beam_alpha so
-	// both front and occluded back edges stay crisp and legible!
+	// 2-pass blend_mix painter sort: ZERO shimmer, ZERO n-pole vertex hotspots!
+	// max(core_alpha, halo) prevents dark/beaded overlap notches at curved subdiv joins.
 	float energy = (core * core_intensity + halo * halo_intensity) * flicker * brightness_scale;
-	// Front pass core is fully opaque so dim back edges can NEVER bleed through or shimmer at crossings
-	float core_alpha = (pass_mode > 0.5) ? smoothstep(0.08, 0.45, core) : core * 1.45;
-	float out_alpha = clamp((core_alpha + halo * 0.55) * ((pass_mode > 0.5) ? 1.0 : v_beam_alpha), 0.0, 1.0);
+	float core_alpha = (pass_mode > 0.5) ? smoothstep(0.08, 0.42, core) : core * 1.45;
+	float out_alpha = clamp(max(core_alpha, halo * 0.52) * ((pass_mode > 0.5) ? 1.0 : v_beam_alpha), 0.0, 1.0);
 	if (out_alpha < 0.02) {
 		discard;
 	}

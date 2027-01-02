@@ -112,7 +112,9 @@ func _ready() -> void:
 	var alert_header_font := FontVariation.new()
 	alert_header_font.base_font = mono_font
 	alert_header_font.variation_embolden = 0.55
-	alert_header_font.spacing_glyph = 2
+	alert_header_font.spacing_glyph = 0
+	alert_header_font.spacing_top = 0
+	alert_header_font.spacing_bottom = -2
 
 	_alert_panel = VBoxContainer.new()
 	_alert_panel.anchor_left = 0.5
@@ -138,7 +140,7 @@ func _ready() -> void:
 	_alert_header_style.content_margin_left = 8
 	_alert_header_style.content_margin_right = 8
 	_alert_header_style.content_margin_top = 1
-	_alert_header_style.content_margin_bottom = 1
+	_alert_header_style.content_margin_bottom = 2
 	_alert_header_panel.add_theme_stylebox_override("panel", _alert_header_style)
 	_alert_panel.add_child(_alert_header_panel)
 

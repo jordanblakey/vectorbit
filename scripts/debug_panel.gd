@@ -10,29 +10,7 @@ var _ship: Node3D
 var _panel: PanelContainer
 var _toggle_btn: Button
 var _status_label: Label
-var _joy_label: Label
-var _last_joy_btn: String = "none"
 var _is_open: bool = false
-# Interactive HOTAS auto-detect wizard state
-const HOTAS_STEPS := [
-	{"prompt": "Push stick RIGHT (yaw/roll right)", "action": "turn_right", "opp": "turn_left", "kind": "axis"},
-	{"prompt": "Pull stick BACK (pitch up)", "action": "pitch_up", "opp": "pitch_down", "kind": "axis"},
-	{"prompt": "Twist stick RIGHT (roll right)", "action": "roll_right", "opp": "roll_left", "kind": "axis"},
-	{"prompt": "Push THROTTLE forward (thrust)", "action": "move_forward", "opp": "move_back", "kind": "axis"},
-	{"prompt": "Press BOOST trigger", "action": "boost", "opp": "", "kind": "btn"},
-	{"prompt": "Press BRAKE button", "action": "brake", "opp": "", "kind": "btn"},
-	{"prompt": "Press UP / CLIMB button", "action": "move_up", "opp": "", "kind": "btn"},
-	{"prompt": "Press DOWN / DESCEND button", "action": "move_down", "opp": "", "kind": "btn"},
-	{"prompt": "Press HYPERSPACE button", "action": "jump", "opp": "", "kind": "btn"},
-	{"prompt": "Press PAUSE button", "action": "ui_pause", "opp": "", "kind": "btn"},
-]
-var _hotas_step: int = -1
-var _hotas_baselines: Dictionary = {}
-var _hotas_map: Dictionary = {}
-var _hotas_btn_row: HBoxContainer
-var _hotas_start_btn: Button
-var _hotas_skip_btn: Button
-var _hotas_status: Label
 var _syncing: bool = false
 
 var _palette_option: OptionButton
@@ -66,13 +44,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if pk == KEY_F1 or pk == KEY_QUOTELEFT:
 			_set_open(not _is_open)
 			get_viewport().set_input_as_handled()
-	elif event is InputEventJoypadButton and event.pressed:
-		_last_joy_btn = "dev%d btn%d" % [event.device, event.button_index]
-		if _hotas_step >= 0 and _hotas_step < HOTAS_STEPS.size():
-			var st: Dictionary = HOTAS_STEPS[_hotas_step]
-			if st["kind"] == "btn":
-				_record_hotas_btn(event.device, event.button_index, st)
-				get_viewport().set_input_as_handled()
 
 func is_open() -> bool:
 	return _is_open
@@ -95,7 +66,9 @@ func _build_ui() -> void:
 	_header_font = FontVariation.new()
 	_header_font.base_font = mono_font
 	_header_font.variation_embolden = 0.55
-	_header_font.spacing_glyph = 2
+	_header_font.spacing_glyph = 0
+	_header_font.spacing_top = 0
+	_header_font.spacing_bottom = -2
 	var title_font: Font = mono_font
 
 	var root := Control.new()
@@ -205,7 +178,6 @@ func _build_ui() -> void:
 	pal_row.add_child(_palette_option)
 
 	# Palette colors
-	_add_divider(vbox)
 	_add_header(vbox, "PALETTE COLORS", mono_font, 11, UI_TEAL)
 	var color_grid := GridContainer.new()
 	color_grid.columns = 2
@@ -251,7 +223,6 @@ func _build_ui() -> void:
 		_color_pickers[r_key] = picker
 
 	# Beam & Occlusion knobs
-	_add_divider(vbox)
 	_add_header(vbox, "BEAM & OCCLUSION", mono_font, 11, UI_AMBER)
 	_add_slider(vbox, "line_width", "Line Width", 0.5, 5.0, 0.05, mono_font, UI_AMBER)
 	_add_slider(vbox, "core_intensity", "Beam Core Intensity", 0.2, 4.5, 0.05, mono_font, UI_AMBER)
@@ -260,20 +231,27 @@ func _build_ui() -> void:
 	_add_slider(vbox, "wobble_amount", "Beam Wobble", 0.0, 2.0, 0.05, mono_font, UI_AMBER)
 	_add_slider(vbox, "occluded_brightness", "Back Edge Brightness", 0.05, 1.0, 0.01, mono_font, UI_AMBER)
 	_add_slider(vbox, "occluded_alpha", "Back Edge Alpha", 0.1, 1.0, 0.01, mono_font, UI_AMBER)
-	_add_slider(vbox, "smooth_join_scale", "Curve Joint Overlap", 0.0, 0.6, 0.01, mono_font, UI_AMBER)
+
+	# GPU Star Beam knobs (live-tunes VEGA & REGULUS MultiMesh shader, both back & front passes)
+	_add_header(vbox, "GPU STAR BEAM", mono_font, 11, UI_AMBER)
+	_add_slider(vbox, "gpu_base_line_width", "GPU Line Width", 0.2, 2.5, 0.05, mono_font, UI_AMBER)
+	_add_slider(vbox, "gpu_core_intensity", "GPU Core Intensity", 0.2, 4.5, 0.05, mono_font, UI_AMBER)
+	_add_slider(vbox, "gpu_halo_intensity", "GPU Halo Intensity", 0.0, 2.5, 0.05, mono_font, UI_AMBER)
+	_add_slider(vbox, "gpu_occluded_brightness", "GPU Back Brightness", 0.05, 1.0, 0.01, mono_font, UI_AMBER)
+	_add_slider(vbox, "gpu_occluded_alpha", "GPU Back Alpha", 0.05, 1.0, 0.01, mono_font, UI_AMBER)
+	_add_slider(vbox, "gpu_cap_scale", "GPU Cap Overlap", 0.0, 0.6, 0.01, mono_font, UI_AMBER)
+	_add_slider(vbox, "gpu_min_px_atten", "GPU Min Px Atten", 0.1, 1.0, 0.02, mono_font, UI_AMBER)
+	_add_slider(vbox, "gpu_dist_atten_scale", "GPU Dist Atten", 0.0, 1.0, 0.02, mono_font, UI_AMBER)
 
 	# CRT Post-Process knobs
-	_add_divider(vbox)
 	_add_header(vbox, "CRT POST-PROCESS", mono_font, 11, UI_ORANGE)
 	_add_slider(vbox, "persistence", "Phosphor Persistence", 0.0, 0.96, 0.01, mono_font, UI_ORANGE)
 	_add_slider(vbox, "bloom_lift", "CRT Bloom Lift", 0.0, 1.0, 0.01, mono_font, UI_ORANGE)
 	_add_slider(vbox, "aberration", "RGB Shift / Aberration", 0.0, 0.012, 0.0002, mono_font, UI_ORANGE)
 	_add_slider(vbox, "grain_strength", "Film Grain", 0.0, 0.08, 0.001, mono_font, UI_ORANGE)
-	_add_slider(vbox, "scanline_strength", "Scanlines", 0.0, 0.35, 0.005, mono_font, UI_ORANGE)
 	_add_slider(vbox, "vignette_strength", "Vignette", 0.0, 0.85, 0.01, mono_font, UI_ORANGE)
 
 	# Flight Tuning knobs
-	_add_divider(vbox)
 	_add_header(vbox, "FLIGHT TUNING", mono_font, 11, UI_BLUE)
 	_add_slider(vbox, "brake_damping", "Braking Power", 0.2, 6.0, 0.05, mono_font, UI_BLUE)
 	_add_slider(vbox, "roll_damping", "Roll Damping", 0.0, 8.0, 0.1, mono_font, UI_BLUE)
@@ -282,63 +260,12 @@ func _build_ui() -> void:
 	_add_slider(vbox, "jump_exponent", "Jump Exponent", 2.0, 24.0, 0.5, mono_font, UI_BLUE)
 
 	# Starfield knobs
-	_add_divider(vbox)
 	_add_header(vbox, "STARFIELD", mono_font, 11, UI_TEAL)
 	_add_slider(vbox, "star_count", "Star Count", 40.0, 3000.0, 20.0, mono_font, UI_TEAL)
 	_add_slider(vbox, "star_intensity", "Star Intensity", 0.2, 2.2, 0.05, mono_font, UI_TEAL)
 	_add_slider(vbox, "star_variance", "Star Variance", 0.0, 1.0, 0.05, mono_font, UI_TEAL)
 	_add_slider(vbox, "star_color_variance", "Star Color Variance", 0.0, 1.0, 0.05, mono_font, UI_TEAL)
 	_add_slider(vbox, "star_trail_strength", "Star Trails", 0.0, 1.0, 0.05, mono_font, UI_TEAL)
-	_add_slider(vbox, "extra_landmarks", "Stress Objects", 0.0, 120.0, 5.0, mono_font, UI_TEAL)
-	_add_slider(vbox, "extra_icosahedrons", "CPU Icosahedrons", 0.0, 3000.0, 50.0, mono_font, UI_TEAL)
-	_add_slider(vbox, "gpu_instanced_icos", "GPU Instanced Icos", 0.0, 3000.0, 50.0, mono_font, UI_TEAL)
-	_add_slider(vbox, "gpu_mesh_tris", "GPU Single Mesh Tris", 0.0, 100000.0, 2000.0, mono_font, UI_TEAL)
-
-	# Live Joystick / HOTAS diagnostic readout
-	_add_divider(vbox)
-	_add_header(vbox, "JOYSTICK / HOTAS", mono_font, 11, UI_AMBER)
-	_joy_label = Label.new()
-	if mono_font:
-		_joy_label.add_theme_font_override("font", mono_font)
-	_joy_label.add_theme_font_size_override("font_size", 10)
-	_joy_label.add_theme_color_override("font_color", Color(0.55, 0.92, 0.88, 0.9))
-	_joy_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vbox.add_child(_joy_label)
-
-	_hotas_status = Label.new()
-	if mono_font:
-		_hotas_status.add_theme_font_override("font", mono_font)
-	_hotas_status.add_theme_font_size_override("font_size", 10)
-	_hotas_status.add_theme_color_override("font_color", Color(1.0, 0.78, 0.38, 0.95))
-	_hotas_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vbox.add_child(_hotas_status)
-
-	_hotas_btn_row = HBoxContainer.new()
-	_hotas_btn_row.add_theme_constant_override("separation", 8)
-	vbox.add_child(_hotas_btn_row)
-
-	_hotas_start_btn = Button.new()
-	_hotas_start_btn.text = "MAP HOTAS"
-	_hotas_start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if mono_font:
-		_hotas_start_btn.add_theme_font_override("font", mono_font)
-	_hotas_start_btn.add_theme_font_size_override("font_size", 11)
-	_hotas_start_btn.focus_mode = Control.FOCUS_NONE
-	_apply_vector_button_style(_hotas_start_btn)
-	_hotas_start_btn.pressed.connect(_start_hotas_wizard)
-	_hotas_btn_row.add_child(_hotas_start_btn)
-
-	_hotas_skip_btn = Button.new()
-	_hotas_skip_btn.text = "SKIP"
-	_hotas_skip_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if mono_font:
-		_hotas_skip_btn.add_theme_font_override("font", mono_font)
-	_hotas_skip_btn.add_theme_font_size_override("font_size", 11)
-	_hotas_skip_btn.focus_mode = Control.FOCUS_NONE
-	_hotas_skip_btn.visible = false
-	_apply_vector_button_style(_hotas_skip_btn)
-	_hotas_skip_btn.pressed.connect(_advance_hotas_step)
-	_hotas_btn_row.add_child(_hotas_skip_btn)
 
 	# Action buttons
 	_add_divider(vbox)
@@ -411,6 +338,8 @@ func _apply_vector_button_style(btn: Button) -> void:
 
 func _add_header(parent: Node, text: String, font: Font, size: int, bg_color: Color = Color(0, 0, 0, 0)) -> void:
 	if bg_color.a > 0.0:
+		var wrap := MarginContainer.new()
+		wrap.add_theme_constant_override("margin_top", 8)
 		var bar := PanelContainer.new()
 		bar.size_flags_horizontal = Control.SIZE_FILL
 		var bs := StyleBoxFlat.new()
@@ -419,15 +348,17 @@ func _add_header(parent: Node, text: String, font: Font, size: int, bg_color: Co
 		bs.content_margin_left = 6
 		bs.content_margin_right = 6
 		bs.content_margin_top = 1
-		bs.content_margin_bottom = 1
+		bs.content_margin_bottom = 2
 		bar.add_theme_stylebox_override("panel", bs)
 		var lbl := Label.new()
 		lbl.text = text
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lbl.add_theme_font_override("font", _header_font if _header_font else font)
 		lbl.add_theme_font_size_override("font_size", size)
 		lbl.add_theme_color_override("font_color", UI_INK)
 		bar.add_child(lbl)
-		parent.add_child(bar)
+		wrap.add_child(bar)
+		parent.add_child(wrap)
 		return
 	var lbl := Label.new()
 	lbl.text = text
@@ -556,7 +487,17 @@ func _sync_from_world() -> void:
 		_set_slider_val("wobble_amount", renderer.wobble_amount)
 		_set_slider_val("occluded_brightness", renderer.occluded_brightness)
 		_set_slider_val("occluded_alpha", renderer.occluded_alpha)
-		_set_slider_val("smooth_join_scale", renderer.smooth_join_scale)
+
+	var gm: ShaderMaterial = _world.get_gpu_star_beam_material() if _world.has_method("get_gpu_star_beam_material") else null
+	if gm:
+		_set_slider_val("gpu_base_line_width", float(gm.get_shader_parameter("base_line_width")))
+		_set_slider_val("gpu_core_intensity", float(gm.get_shader_parameter("core_intensity")))
+		_set_slider_val("gpu_halo_intensity", float(gm.get_shader_parameter("halo_intensity")))
+		_set_slider_val("gpu_occluded_brightness", float(gm.get_shader_parameter("occluded_brightness")))
+		_set_slider_val("gpu_occluded_alpha", float(gm.get_shader_parameter("occluded_alpha")))
+		_set_slider_val("gpu_cap_scale", float(gm.get_shader_parameter("cap_scale")))
+		_set_slider_val("gpu_min_px_atten", float(gm.get_shader_parameter("min_px_atten")))
+		_set_slider_val("gpu_dist_atten_scale", float(gm.get_shader_parameter("dist_atten_scale")))
 
 	var bm: ShaderMaterial = _world.get_beam_material() if _world.has_method("get_beam_material") else null
 	if bm:
@@ -572,7 +513,6 @@ func _sync_from_world() -> void:
 		_set_slider_val("bloom_lift", float(cm.get_shader_parameter("bloom_lift")))
 		_set_slider_val("aberration", float(cm.get_shader_parameter("aberration")))
 		_set_slider_val("grain_strength", float(cm.get_shader_parameter("grain_strength")))
-		_set_slider_val("scanline_strength", float(cm.get_shader_parameter("scanline_strength")))
 		_set_slider_val("vignette_strength", float(cm.get_shader_parameter("vignette_strength")))
 
 	if _ship:
@@ -587,10 +527,7 @@ func _sync_from_world() -> void:
 		_set_slider_val("star_intensity", float(_world.get("star_intensity")))
 		_set_slider_val("star_variance", float(_world.get("star_variance")))
 		_set_slider_val("star_color_variance", float(_world.get("star_color_variance")))
-		_set_slider_val("extra_landmarks", float(_world.get("extra_landmarks")))
-		_set_slider_val("extra_icosahedrons", float(_world.get("extra_icosahedrons")))
-		_set_slider_val("gpu_instanced_icos", float(_world.get("gpu_instanced_icos")))
-		_set_slider_val("gpu_mesh_tris", float(_world.get("gpu_mesh_tris")))
+		_set_slider_val("star_trail_strength", float(_world.get("star_trail_strength")))
 
 	_syncing = false
 
@@ -630,10 +567,11 @@ func _on_slider_changed(key: String, v: float) -> void:
 			if renderer: renderer.occluded_brightness = v
 		"occluded_alpha":
 			if renderer: renderer.occluded_alpha = v
-		"smooth_join_scale":
-			if renderer: renderer.smooth_join_scale = v
 		"core_intensity", "halo_intensity", "flicker_amount":
 			if bm: bm.set_shader_parameter(key, v)
+		"gpu_base_line_width", "gpu_core_intensity", "gpu_halo_intensity", "gpu_occluded_brightness", "gpu_occluded_alpha", "gpu_cap_scale", "gpu_min_px_atten", "gpu_dist_atten_scale":
+			if _world.has_method("set_gpu_star_beam_param"):
+				_world.set_gpu_star_beam_param(key.substr(4), v)
 		"persistence":
 			if _world.has_method("set_persistence"): _world.set_persistence(v)
 		"brake_damping":
@@ -656,15 +594,7 @@ func _on_slider_changed(key: String, v: float) -> void:
 			_world.set("star_color_variance", v)
 		"star_trail_strength":
 			_world.set("star_trail_strength", v)
-		"extra_landmarks":
-			if _world.has_method("set_extra_landmarks"): _world.set_extra_landmarks(int(v))
-		"extra_icosahedrons":
-			if _world.has_method("set_extra_icosahedrons"): _world.set_extra_icosahedrons(int(v))
-		"gpu_instanced_icos":
-			if _world.has_method("set_gpu_instanced_icos"): _world.set_gpu_instanced_icos(int(v))
-		"gpu_mesh_tris":
-			if _world.has_method("set_gpu_mesh_tris"): _world.set_gpu_mesh_tris(int(v))
-		"bloom_lift", "aberration", "grain_strength", "scanline_strength", "vignette_strength":
+		"bloom_lift", "aberration", "grain_strength", "vignette_strength":
 			if cm: cm.set_shader_parameter(key, v)
 
 func _on_reset_pressed() -> void:
@@ -673,111 +603,6 @@ func _on_reset_pressed() -> void:
 	_world.reset_look_defaults()
 	_sync_from_world()
 	_status_label.text = "Reset to Jordan 4 defaults"
-
-func _process(_delta: float) -> void:
-	if not _is_open or not _joy_label:
-		return
-	var pads := Input.get_connected_joypads()
-	if pads.is_empty():
-		_joy_label.text = "No joystick detected"
-		return
-	var lines: PackedStringArray = []
-	for id in pads:
-		var known := "known" if Input.is_joy_known(id) else "raw"
-		lines.append("[%d] %s (%s)" % [id, Input.get_joy_name(id), known])
-		lines.append("  guid: " + Input.get_joy_guid(id))
-		var active: PackedStringArray = []
-		for ax in range(8):
-			var v := Input.get_joy_axis(id, ax)
-			if absf(v) > 0.04:
-				active.append("a%d:%.2f" % [ax, v])
-		lines.append("  " + (" ".join(active) if not active.is_empty() else "(all axes neutral)"))
-	lines.append("last btn: " + _last_joy_btn)
-	_joy_label.text = "\n".join(lines)
-
-	# Auto-detect axis delta while HOTAS wizard is active
-	if _hotas_step >= 0 and _hotas_step < HOTAS_STEPS.size():
-		var st: Dictionary = HOTAS_STEPS[_hotas_step]
-		if st["kind"] == "axis":
-			for id in pads:
-				for ax in range(8):
-					var key := "%d:%d" % [id, ax]
-					var base: float = float(_hotas_baselines.get(key, 0.0))
-					var cur: float = Input.get_joy_axis(id, ax)
-					var d := cur - base
-					if absf(d) > 0.45:
-						_record_hotas_axis(id, ax, 1.0 if d > 0.0 else -1.0, st)
-						return
-
-func _start_hotas_wizard() -> void:
-	_hotas_map.clear()
-	_hotas_step = 0
-	if _hotas_skip_btn:
-		_hotas_skip_btn.visible = true
-	if _hotas_start_btn:
-		_hotas_start_btn.text = "RESTART"
-	_capture_hotas_baselines()
-	_update_hotas_prompt()
-
-func _capture_hotas_baselines() -> void:
-	_hotas_baselines.clear()
-	for id in Input.get_connected_joypads():
-		for ax in range(8):
-			_hotas_baselines["%d:%d" % [id, ax]] = Input.get_joy_axis(id, ax)
-
-func _record_hotas_axis(dev_id: int, axis: int, sign_dir: float, st: Dictionary) -> void:
-	_hotas_map[st["action"]] = {"kind": "axis", "dev": dev_id, "axis": axis, "dir": sign_dir}
-	if st["opp"] != "":
-		_hotas_map[st["opp"]] = {"kind": "axis", "dev": dev_id, "axis": axis, "dir": -sign_dir}
-	_advance_hotas_step()
-
-func _record_hotas_btn(dev_id: int, btn: int, st: Dictionary) -> void:
-	_hotas_map[st["action"]] = {"kind": "btn", "dev": dev_id, "btn": btn}
-	_advance_hotas_step()
-
-func _advance_hotas_step() -> void:
-	_hotas_step += 1
-	if _hotas_step >= HOTAS_STEPS.size():
-		_finish_hotas_wizard()
-	else:
-		_capture_hotas_baselines()
-		_update_hotas_prompt()
-
-func _update_hotas_prompt() -> void:
-	if not _hotas_status or _hotas_step < 0 or _hotas_step >= HOTAS_STEPS.size():
-		return
-	var st: Dictionary = HOTAS_STEPS[_hotas_step]
-	_hotas_status.text = "[%d/%d] %s" % [_hotas_step + 1, HOTAS_STEPS.size(), st["prompt"]]
-
-func _finish_hotas_wizard() -> void:
-	_hotas_step = -1
-	if _hotas_skip_btn:
-		_hotas_skip_btn.visible = false
-	if _hotas_start_btn:
-		_hotas_start_btn.text = "MAP HOTAS"
-	# Clear old joypad bindings for mapped actions and apply the detected HOTAS map live
-	for action_name in _hotas_map.keys():
-		if not InputMap.has_action(action_name):
-			InputMap.add_action(action_name, 0.12)
-		var existing := InputMap.action_get_events(action_name)
-		for ev in existing:
-			if ev is InputEventJoypadMotion or ev is InputEventJoypadButton:
-				InputMap.action_erase_event(action_name, ev)
-		var entry: Dictionary = _hotas_map[action_name]
-		if entry["kind"] == "axis":
-			var me := InputEventJoypadMotion.new()
-			me.device = entry["dev"]
-			me.axis = entry["axis"]
-			me.axis_value = entry["dir"]
-			InputMap.action_add_event(action_name, me)
-		else:
-			var be := InputEventJoypadButton.new()
-			be.device = entry["dev"]
-			be.button_index = entry["btn"]
-			InputMap.action_add_event(action_name, be)
-	DisplayServer.clipboard_set(JSON.stringify(_hotas_map, "\t"))
-	if _hotas_status:
-		_hotas_status.text = "HOTAS mapped (%d bindings) & copied JSON!" % _hotas_map.size()
 
 func _take_screenshot() -> void:
 	# Hide the Debug panel & toggle button briefly for a clean shot

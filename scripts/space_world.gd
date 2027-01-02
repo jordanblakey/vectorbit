@@ -157,6 +157,14 @@ func _ready() -> void:
 	_setup_sfx()
 	_configure_shaders()
 	_apply_palette()
+	set_gpu_star_beam_param("base_line_width", 2.5)
+	set_gpu_star_beam_param("core_intensity", 1.35)
+	set_gpu_star_beam_param("halo_intensity", 0.6)
+	set_gpu_star_beam_param("occluded_brightness", 0.4)
+	set_gpu_star_beam_param("occluded_alpha", 1.0)
+	set_gpu_star_beam_param("cap_scale", 0.06)
+	set_gpu_star_beam_param("min_px_atten", 0.62)
+	set_gpu_star_beam_param("dist_atten_scale", 0.72)
 	_show_vector_banner("VECTORBIT", 3.6)
 	_queue_vector_banner("FLY THROUGH GATES", 3.8)
 
@@ -602,6 +610,14 @@ func reset_look_defaults() -> void:
 	_init_stars()
 	_configure_shaders()
 	_apply_palette()
+	set_gpu_star_beam_param("base_line_width", 2.5)
+	set_gpu_star_beam_param("core_intensity", 1.35)
+	set_gpu_star_beam_param("halo_intensity", 0.6)
+	set_gpu_star_beam_param("occluded_brightness", 0.4)
+	set_gpu_star_beam_param("occluded_alpha", 1.0)
+	set_gpu_star_beam_param("cap_scale", 0.06)
+	set_gpu_star_beam_param("min_px_atten", 0.62)
+	set_gpu_star_beam_param("dist_atten_scale", 0.72)
 
 func set_persistence(v: float) -> void:
 	persistence = clampf(v, 0.0, 0.96)
@@ -690,6 +706,17 @@ func get_palette_primary_color() -> Color:
 
 func get_palette_accent_color() -> Color:
 	return _active_palette.accent if _active_palette else Color(1.0, 0.45, 0.08, 1.0)
+
+func get_gpu_star_beam_material() -> ShaderMaterial:
+	return _regulus_beam_mat
+
+func set_gpu_star_beam_param(param: String, value: float) -> void:
+	for mat in [_regulus_beam_mat, _vega_beam_mat]:
+		if mat:
+			mat.set_shader_parameter(param, value)
+			var np := mat.next_pass as ShaderMaterial
+			if np:
+				np.set_shader_parameter(param, value)
 
 func _configure_shaders() -> void:
 	# User-tuned Jordan 4 look defaults
@@ -897,11 +924,8 @@ func _draw_waypoint_indicator(vp_size: Vector2, cam_xform: Transform3D, fov_deg:
 		_draw_beacon_indicator(wp_pos, wp_col, vp_size, cam_xform, fov_deg, scale_factor, 1000.0, wp_name)
 	if _next_gate_idx < _gates.size():
 		var gate_pos: Vector3 = _gates[_next_gate_idx]["pos"]
-		if not has_wp or wp_pos.distance_to(gate_pos) > 500.0:
+		if not has_wp or wp_pos.distance_to(gate_pos) > 1500.0:
 			_draw_beacon_indicator(gate_pos, _active_palette.quaternary, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
-	# Also mark the 50 km test cluster so you can dial in headings across deep space (skip if already marked)
-	if not has_wp or wp_pos.distance_to(FAR_CLUSTER_OFFSET) > 1500.0:
-		_draw_beacon_indicator(FAR_CLUSTER_OFFSET, _active_palette.accent, vp_size, cam_xform, fov_deg, scale_factor, 10000.0)
 
 func _draw_beacon_indicator(
 	target_pos: Vector3,
@@ -1102,11 +1126,14 @@ func _setup_gpu_benchmark() -> void:
 		_regulus_beam_mat = _gpu_beam_mat.duplicate() as ShaderMaterial
 		_regulus_beam_mat.shader = load("res://shaders/vectorscope_beam_mix.gdshader")
 		_regulus_beam_mat.render_priority = -10 # Strictly BEFORE front pass in gl_compatibility!
+		_regulus_beam_mat.set_shader_parameter("base_line_width", 2.5)
+		_regulus_beam_mat.set_shader_parameter("core_intensity", 1.35)
+		_regulus_beam_mat.set_shader_parameter("halo_intensity", 0.6)
 		_regulus_beam_mat.set_shader_parameter("min_px_atten", 0.62)
 		_regulus_beam_mat.set_shader_parameter("dist_atten_scale", 0.72)
 		_regulus_beam_mat.set_shader_parameter("flicker_amount", 0.0)
-		_regulus_beam_mat.set_shader_parameter("cap_scale", 0.42)
-		_regulus_beam_mat.set_shader_parameter("occluded_brightness", 0.46)
+		_regulus_beam_mat.set_shader_parameter("cap_scale", 0.06)
+		_regulus_beam_mat.set_shader_parameter("occluded_brightness", 0.4)
 		_regulus_beam_mat.set_shader_parameter("pass_mode", -1.0) # Back hemisphere pass first
 		var reg_front := _regulus_beam_mat.duplicate() as ShaderMaterial
 		reg_front.render_priority = 10 # Strictly ON TOP of back pass
@@ -1479,6 +1506,7 @@ func _update_gates(delta: float) -> void:
 							_sfx.play("course_clear", -7.0)
 				elif _next_gate_idx == 10:
 					_show_vector_banner("WARP TO SECTOR 2", 3.8)
+					StarMap.set_waypoint_by_name("SECTOR 2")
 					if _sfx:
 						_sfx.play_gate(9)
 				elif _sfx:
@@ -1748,14 +1776,16 @@ func _draw_visit_star() -> void:
 		var rim_basis := Basis.looking_at(-dir_c, Vector3.UP if absf(dir_c.y) < 0.92 else Vector3.RIGHT)
 		var rim_xf := Transform3D(rim_basis * Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), rim_center)
 		var rim_col := _active_palette.accent
-		rim_col.a = 0.92
-		VectorscopeGeometry.draw_orbit_ellipse(_renderer, rim_r, rim_r, rim_col, 1.15, 0.0, 0.5, 0.0, 1.0, rim_xf, _curve_lod_segments(star_pos, rim_r, 96))
+		rim_col.a = 0.68
+		VectorscopeGeometry.draw_orbit_ellipse(_renderer, rim_r, rim_r, rim_col, 0.85, 0.0, 0.5, 0.0, 1.0, rim_xf, _curve_lod_segments(star_pos, rim_r, 96))
 
-	# 2. Functional dashed orbital-lock ring (matching VEGA's orbit_r = 260m gravity well)
-	if dist < 40000.0:
+	# 2. Functional dashed orbital-lock ring (fades in smoothly as nav marker disappears at 1000m)
+	if dist < 1000.0:
+		var orb_t := clampf((1000.0 - dist) / 300.0, 0.0, 1.0)
+		var orb_fade := orb_t * orb_t * (3.0 - 2.0 * orb_t)
 		var r2_xf := Transform3D(Basis.from_euler(VEGA_ORBIT_EULER), star_pos)
 		var c2 := _active_palette.secondary
-		c2.a = 0.68
+		c2.a = 0.68 * orb_fade
 		VectorscopeGeometry.draw_orbit_ellipse(_renderer, 260.0, 260.0, c2, 0.9, 0.24, 0.5, _time * 0.12, 1.0, r2_xf, 160)
 
 	# 3. 16 animated solar corona flares emerging from surface ripple rings and easing smoothly outward
@@ -1926,14 +1956,16 @@ func _draw_regulus_star() -> void:
 		var rim_basis := Basis.looking_at(-dir_c, Vector3.UP if absf(dir_c.y) < 0.92 else Vector3.RIGHT)
 		var rim_xf := Transform3D(rim_basis * Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), rim_center)
 		var rim_col := _active_palette.text.lerp(_active_palette.secondary, 0.25)
-		rim_col.a = 0.92
-		VectorscopeGeometry.draw_orbit_ellipse(_renderer, rim_r, rim_r, rim_col, 1.15, 0.0, 0.5, 0.0, 1.0, rim_xf, _curve_lod_segments(star_pos, rim_r, 96))
+		rim_col.a = 0.68
+		VectorscopeGeometry.draw_orbit_ellipse(_renderer, rim_r, rim_r, rim_col, 0.85, 0.0, 0.5, 0.0, 1.0, rim_xf, _curve_lod_segments(star_pos, rim_r, 96))
 
-	# 2. Single functional dashed orbital-lock ring (matching REGULUS's orbit_r = 360m gravity well)
-	if dist < 45000.0:
+	# 2. Single functional dashed orbital-lock ring (fades in smoothly as nav marker disappears at 1000m)
+	if dist < 1000.0:
+		var orb_t := clampf((1000.0 - dist) / 300.0, 0.0, 1.0)
+		var orb_fade := orb_t * orb_t * (3.0 - 2.0 * orb_t)
 		var r2_xf := Transform3D(Basis.IDENTITY, star_pos)
 		var c2 := _active_palette.secondary
-		c2.a = 0.72
+		c2.a = 0.72 * orb_fade
 		VectorscopeGeometry.draw_orbit_ellipse(_renderer, 360.0, 360.0, c2, 0.9, 0.24, 0.5, _time * 0.10, 1.0, r2_xf, 160)
 
 	# 3. Animated true-circular solar prominence loops slowly arcing from one footpoint to the other
