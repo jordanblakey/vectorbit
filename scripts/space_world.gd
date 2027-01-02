@@ -58,6 +58,9 @@ var _vega_ico_mmi: MultiMeshInstance3D
 var _vega_beam_mat: ShaderMaterial
 var _regulus_ico_mmi: MultiMeshInstance3D
 var _regulus_beam_mat: ShaderMaterial
+var _catalog_stars_mmi: MultiMeshInstance3D
+var _catalog_stars_beam_mat: ShaderMaterial
+var _catalog_star_nodes: Array[Dictionary] = []
 var _regulus_ico_verts: PackedVector3Array = PackedVector3Array()
 var _regulus_ico_edges: Array[Vector2i] = []
 var _gpu_line_mat: ShaderMaterial
@@ -551,6 +554,19 @@ func get_gravity_sources() -> Array[Dictionary]:
 	var reg_pos := StarMap.get_node_world_pos("REGULUS", FAR_CLUSTER_OFFSET)
 	if reg_pos != Vector3.ZERO:
 		sources.append({"name": "REGULUS", "pos": reg_pos, "mu": 729000.0, "min_r": 185.0, "max_r": 3200.0, "orbit_r": 360.0, "orbit_normal": Vector3.UP})
+	for cs in _catalog_star_nodes:
+		var sr: float = float(cs["radius"])
+		var orb_r: float = sr * 2.25
+		var min_r: float = sr * 1.15
+		sources.append({
+			"name": String(cs["name"]),
+			"pos": cs["world_pos"],
+			"mu": 45.0 * 45.0 * orb_r,
+			"min_r": min_r,
+			"max_r": maxf(sr * 18.0, 2800.0),
+			"orbit_r": orb_r,
+			"orbit_normal": Vector3.UP,
+		})
 	return sources
 
 func get_palette_name() -> String:
@@ -711,7 +727,7 @@ func get_gpu_star_beam_material() -> ShaderMaterial:
 	return _regulus_beam_mat
 
 func set_gpu_star_beam_param(param: String, value: float) -> void:
-	for mat in [_regulus_beam_mat, _vega_beam_mat]:
+	for mat in [_regulus_beam_mat, _vega_beam_mat, _catalog_stars_beam_mat]:
 		if mat:
 			mat.set_shader_parameter(param, value)
 			var np := mat.next_pass as ShaderMaterial
@@ -800,7 +816,7 @@ func _process(delta: float) -> void:
 		var near_vega := vega_pos != Vector3.ZERO and _ship.global_position.distance_to(vega_pos) < 60000.0
 		var reg_pos := StarMap.get_node_world_pos("REGULUS", FAR_CLUSTER_OFFSET)
 		var near_regulus := reg_pos != Vector3.ZERO and _ship.global_position.distance_to(reg_pos) < 60000.0
-		var gpu_active := gpu_instanced_icos > 0 or gpu_mesh_tris > 0 or near_vega or near_regulus
+		var gpu_active := gpu_instanced_icos > 0 or gpu_mesh_tris > 0 or near_vega or near_regulus or (_catalog_stars_mmi != null and not _catalog_star_nodes.is_empty())
 		_gpu_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if gpu_active else SubViewport.UPDATE_DISABLED
 		if _gpu_display:
 			_gpu_display.visible = gpu_active
@@ -829,6 +845,18 @@ func _process(delta: float) -> void:
 			_regulus_beam_mat.set_shader_parameter("time_sec", _time)
 		if _vega_beam_mat and near_vega:
 			_vega_beam_mat.set_shader_parameter("time_sec", _time)
+		if _catalog_stars_mmi and _catalog_stars_mmi.multimesh and not _catalog_star_nodes.is_empty():
+			_catalog_stars_mmi.visible = true
+			var c_mm := _catalog_stars_mmi.multimesh
+			for ci in range(_catalog_star_nodes.size()):
+				var cs: Dictionary = _catalog_star_nodes[ci]
+				var sr: float = float(cs["radius"])
+				var spin := 0.032 + 0.012 * float(ci % 4)
+				var tilt := 0.14 + 0.12 * float((ci + 1) % 3)
+				var c_xf := Transform3D(Basis.from_euler(Vector3(tilt, _time * spin + float(ci) * 0.7, 0.08 * sin(float(ci)))).scaled(Vector3.ONE * sr), cs["world_pos"])
+				c_mm.set_instance_transform(ci, c_xf)
+			if _catalog_stars_beam_mat:
+				_catalog_stars_beam_mat.set_shader_parameter("time_sec", _time)
 			_gpu_beam_mat.set_shader_parameter("res_scale", scale_factor)
 			_gpu_beam_mat.set_shader_parameter("base_line_width", _renderer.base_line_width)
 			_gpu_beam_mat.set_shader_parameter("occluded_brightness", _renderer.occluded_brightness)
@@ -868,6 +896,7 @@ func _process(delta: float) -> void:
 	_draw_landmarks()
 	_draw_visit_star()
 	_draw_regulus_star()
+	_draw_catalog_stars_fx()
 	_ship.draw_vectorscope(_renderer, _active_palette, _time)
 	_draw_waypoint_indicator(vp_size, cam_xform, fov, scale_factor)
 	if _is_paused:
@@ -1169,6 +1198,34 @@ func _setup_gpu_benchmark() -> void:
 			_vega_ico_mmi.custom_aabb = huge_aabb
 			_vega_ico_mmi.multimesh = vega_mm
 			_gpu_vp.add_child(_vega_ico_mmi)
+
+		# Remaining 24 real catalog stars in ONE single GPU MultiMesh draw call!
+		# Each star uses its approximate H-R main-sequence / giant-branch radius & spectral color.
+		_catalog_star_nodes = StarMap.get_catalog_star_nodes(FAR_CLUSTER_OFFSET)
+		if not _catalog_star_nodes.is_empty():
+			var cat_mm := MultiMesh.new()
+			cat_mm.transform_format = MultiMesh.TRANSFORM_3D
+			cat_mm.use_custom_data = true
+			cat_mm.mesh = reg_mm.mesh
+			cat_mm.instance_count = _catalog_star_nodes.size()
+			for ci in range(_catalog_star_nodes.size()):
+				var cs: Dictionary = _catalog_star_nodes[ci]
+				var sr: float = float(cs["radius"])
+				var cc: Color = cs["color"]
+				cat_mm.set_instance_transform(ci, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * sr), cs["world_pos"]))
+				cat_mm.set_instance_custom_data(ci, Color(cc.r, cc.g, cc.b, 1.0))
+			_catalog_stars_beam_mat = _regulus_beam_mat.duplicate() as ShaderMaterial
+			_catalog_stars_beam_mat.render_priority = -10
+			var cat_front := _catalog_stars_beam_mat.duplicate() as ShaderMaterial
+			cat_front.render_priority = 10
+			cat_front.set_shader_parameter("pass_mode", 1.0)
+			_catalog_stars_beam_mat.next_pass = cat_front
+			_catalog_stars_mmi = MultiMeshInstance3D.new()
+			_catalog_stars_mmi.name = "CatalogStarsIcospheres"
+			_catalog_stars_mmi.material_override = _catalog_stars_beam_mat
+			_catalog_stars_mmi.custom_aabb = huge_aabb
+			_catalog_stars_mmi.multimesh = cat_mm
+			_gpu_vp.add_child(_catalog_stars_mmi)
 
 func _build_vega_ghost_well_mesh() -> ArrayMesh:
 	var rings := 48
@@ -2003,6 +2060,39 @@ func _draw_regulus_star() -> void:
 				arc_pts.append(pt)
 				arc_cols.append(col_s)
 			_renderer.add_polyline_3d(arc_pts, arc_cols, false, lerpf(1.45, 2.35, life), 0.0, 0.5, 0.0, 1.0, 0.0, Transform3D.IDENTITY, true)
+
+func _draw_catalog_stars_fx() -> void:
+	if not _ship or _catalog_star_nodes.is_empty():
+		return
+	var ship_pos := _ship.global_position
+	var cam_pos: Vector3 = _ship.get_camera_transform().origin
+	for cs in _catalog_star_nodes:
+		var sp: Vector3 = cs["world_pos"]
+		var dist := ship_pos.distance_to(sp)
+		if dist > 25000.0:
+			continue
+		var sr: float = float(cs["radius"])
+		var cc: Color = cs["color"]
+		var to_cam := cam_pos - sp
+		var d := to_cam.length()
+		if d > sr * 1.02:
+			var dir_c := to_cam / d
+			var ratio := sr / d
+			var rim_c := sp + dir_c * (sr * ratio)
+			var rim_r := sr * sqrt(maxf(1.0 - ratio * ratio, 0.0))
+			var rim_basis := Basis.looking_at(-dir_c, Vector3.UP if absf(dir_c.y) < 0.92 else Vector3.RIGHT)
+			var rim_xf := Transform3D(rim_basis * Basis.from_euler(Vector3(PI * 0.5, 0.0, 0.0)), rim_c)
+			var rim_col := Color(cc.r, cc.g, cc.b, 0.68)
+			VectorscopeGeometry.draw_orbit_ellipse(_renderer, rim_r, rim_r, rim_col, 0.85, 0.0, 0.5, 0.0, 1.0, rim_xf, _curve_lod_segments(sp, rim_r, 80))
+		# Dashed orbital-lock ring fades in smoothly right as the 1000m nav marker disappears
+		if dist < 1000.0:
+			var orb_t := clampf((1000.0 - dist) / 300.0, 0.0, 1.0)
+			var orb_fade := orb_t * orb_t * (3.0 - 2.0 * orb_t)
+			var orb_r: float = sr * 2.25
+			var r_xf := Transform3D(Basis.IDENTITY, sp)
+			var r_col := _active_palette.secondary
+			r_col.a = 0.68 * orb_fade
+			VectorscopeGeometry.draw_orbit_ellipse(_renderer, orb_r, orb_r, r_col, 0.9, 0.24, 0.5, _time * 0.10, 1.0, r_xf, 160)
 
 func _curve_lod_segments(world_pos: Vector3, radius: float, max_segs: int = 64) -> int:
 	var cam: Camera3D = _ship.get_camera()

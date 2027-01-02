@@ -36,13 +36,78 @@ static func _ensure_nodes(sector2_world_pos: Vector3) -> void:
 		var y := rng.randf_range(-24.0, 26.0)
 		if absf(y) < 3.5:
 			y = 5.0 if y >= 0.0 else -5.0
+		var nm: String = names[i]
+		var cat: Dictionary = STAR_CATALOG.get(nm, {})
 		_nodes.append({
-			"name": names[i],
+			"name": nm,
 			"pos": Vector3(cos(ang) * rad, y, sin(ang) * rad),
-			"role": roles[rng.randi() % roles.size()],
+			"role": String(cat.get("role", roles[rng.randi() % roles.size()])),
 			"size": rng.randf_range(2.6, 5.2),
 			"hero": false,
 		})
+
+
+# Approximate Hertzsprung-Russell spectral class, display radius (m), and Vectorbit-family color.
+# Radius is log-compressed so dwarfs feel large (85-115m) and supergiants feel colossal (260-340m).
+const STAR_CATALOG := {
+	# Red supergiants (M)
+	"BETEL":     {"spec": "M1Iab", "radius": 340.0, "color": Color(1.0, 0.14, 0.08), "role": "accent",    "style": "flare"},
+	"ANTARES":   {"spec": "M1Ib",  "radius": 315.0, "color": Color(1.0, 0.16, 0.08), "role": "accent",    "style": "flare"},
+	# Orange giants (K)
+	"ALDEBARAN": {"spec": "K5III", "radius": 225.0, "color": Color(1.0, 0.30, 0.04), "role": "accent",    "style": "flare"},
+	"ARCTURUS":  {"spec": "K1III", "radius": 200.0, "color": Color(1.0, 0.38, 0.05), "role": "accent",    "style": "flare"},
+	"POLLUX":    {"spec": "K0III", "radius": 165.0, "color": Color(1.0, 0.46, 0.08), "role": "accent",    "style": "flare"},
+	# Yellow-amber G dwarfs / subgiants (exoplanet catalog stars)
+	"HD-11964":  {"spec": "G5IV",  "radius": 115.0, "color": Color(1.0, 0.60, 0.10), "role": "accent",    "style": "flare"},
+	"HD-217107": {"spec": "G8IV",  "radius": 100.0, "color": Color(1.0, 0.56, 0.10), "role": "accent",    "style": "flare"},
+	"GJ-777":    {"spec": "G7IV",  "radius": 95.0,  "color": Color(1.0, 0.58, 0.10), "role": "accent",    "style": "flare"},
+	# Yellow-white F stars
+	"PROCYON":   {"spec": "F5IV",  "radius": 118.0, "color": Color(1.0, 0.86, 0.58), "role": "text",      "style": "flare"},
+	"HR-8799":   {"spec": "F0V",   "radius": 105.0, "color": Color(0.96, 0.94, 0.80), "role": "text",     "style": "arc"},
+	# White / blue-white A stars & supergiant
+	"DENEB":     {"spec": "A2Ia",  "radius": 285.0, "color": Color(0.86, 0.95, 1.0), "role": "text",      "style": "arc"},
+	"VEGA":      {"spec": "A0V",   "radius": 120.0, "color": Color(1.0, 0.34, 0.04), "role": "accent",    "style": "flare"},
+	"SIRIUS":    {"spec": "A1V",   "radius": 110.0, "color": Color(0.76, 0.93, 1.0), "role": "text",      "style": "arc"},
+	"FOMALHAUT": {"spec": "A3V",   "radius": 108.0, "color": Color(0.84, 0.95, 1.0), "role": "text",      "style": "arc"},
+	"ALTAIR":    {"spec": "A7V",   "radius": 106.0, "color": Color(0.90, 0.96, 1.0), "role": "text",      "style": "arc"},
+	"CASTOR":    {"spec": "A1V",   "radius": 126.0, "color": Color(0.80, 0.94, 1.0), "role": "text",      "style": "arc"},
+	"MIZAR":     {"spec": "A2V",   "radius": 124.0, "color": Color(0.82, 0.95, 1.0), "role": "text",      "style": "arc"},
+	"ALCOR":     {"spec": "A5V",   "radius": 96.0,  "color": Color(0.86, 0.96, 1.0), "role": "text",      "style": "arc"},
+	# Hot blue-white B stars & supergiant
+	"RIGEL":     {"spec": "B8Ia",  "radius": 270.0, "color": Color(0.42, 0.78, 1.0), "role": "secondary", "style": "arc"},
+	"SPICA":     {"spec": "B1III", "radius": 185.0, "color": Color(0.28, 0.68, 1.0), "role": "secondary", "style": "arc"},
+	"REGULUS":   {"spec": "B7V",   "radius": 155.0, "color": Color(0.55, 0.85, 1.0), "role": "secondary", "style": "arc"},
+	"ELNATH":    {"spec": "B7III", "radius": 158.0, "color": Color(0.46, 0.80, 1.0), "role": "secondary", "style": "arc"},
+	"ALNAIR":    {"spec": "B6V",   "radius": 140.0, "color": Color(0.48, 0.82, 1.0), "role": "secondary", "style": "arc"},
+	"ALKAID":    {"spec": "B3V",   "radius": 148.0, "color": Color(0.36, 0.74, 1.0), "role": "secondary", "style": "arc"},
+	"ALGOL":     {"spec": "B8V",   "radius": 135.0, "color": Color(0.52, 0.84, 1.0), "role": "secondary", "style": "arc"},
+	"ALPHERATZ": {"spec": "B8IV",  "radius": 138.0, "color": Color(0.50, 0.83, 1.0), "role": "secondary", "style": "arc"},
+}
+
+
+static func get_star_catalog() -> Dictionary:
+	return STAR_CATALOG
+
+
+static func get_catalog_star_nodes(sector2_world_pos: Vector3) -> Array[Dictionary]:
+	_ensure_nodes(sector2_world_pos)
+	var out: Array[Dictionary] = []
+	for n in _nodes:
+		if bool(n.get("hero", false)):
+			continue
+		var nm: String = String(n["name"])
+		if nm == "VEGA" or nm == "REGULUS":
+			continue
+		var cat: Dictionary = STAR_CATALOG.get(nm, {})
+		out.append({
+			"name": nm,
+			"world_pos": (n["pos"] as Vector3) * 1000.0,
+			"radius": float(cat.get("radius", 120.0)),
+			"color": cat.get("color", Color(0.85, 0.94, 1.0)),
+			"spec": String(cat.get("spec", "A0V")),
+			"style": String(cat.get("style", "arc")),
+		})
+	return out
 
 
 static func get_active_waypoint() -> Dictionary:
